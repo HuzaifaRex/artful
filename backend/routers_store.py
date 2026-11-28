@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, Query, Request, Depends
-from fastapi.responses import Response
+from fastapi.responses import RedirectResponse
 from typing import Optional, List
 from db import db, clean
 from search_engine import SearchEngine, normalize
@@ -10,13 +10,18 @@ router = APIRouter()
 
 
 @router.get("/uploads/{path:path}")
-async def serve_upload(path: str):
+async def serve_upload(path: str, w: int = Query(1000, ge=100, le=1600)):
+    """Redirect legacy upload URLs to Cloudinary so media bytes bypass Render."""
     import storage
+    from cloudinary import CloudinaryImage
     try:
-        data, ctype = storage.get_object(path)
+        storage._require_config()
+        public_id = storage._public_id(path)
+        # Browser fetches the image directly from Cloudinary, not this Render service.
+        url = CloudinaryImage(public_id).build_url(secure=True, transformation=[{"width": w, "crop": "limit", "quality": "auto", "fetch_format": "auto"}])
     except Exception:
         raise HTTPException(404, "Image not found.")
-    return Response(content=data, media_type=ctype, headers={"Cache-Control": "public, max-age=86400"})
+    return RedirectResponse(url=url, status_code=302, headers={"Cache-Control": "public, max-age=86400"})
 
 
 @router.get("/cms/active-campaign")

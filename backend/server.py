@@ -8,6 +8,7 @@ load_dotenv()
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
 from db import db
 from security import hash_password, verify_password
@@ -20,6 +21,7 @@ import chatbot
 import notification_jobs
 
 app = FastAPI(title="ARTFUL API")
+app.add_middleware(GZipMiddleware, minimum_size=700)
 
 app.add_middleware(
     CORSMiddleware,

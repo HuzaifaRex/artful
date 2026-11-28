@@ -8,6 +8,7 @@ import { ProductSkeleton } from "../components/Loader";
 import { getIcon } from "../lib/icons";
 import CategoryMarquee from "../components/CategoryMarquee";
 import { sanitizeHtml } from "../lib/sanitizeHtml";
+import { imageUrl } from "../lib/utils";
 
 /* ---------------- MEDIA-ONLY HERO CAROUSEL (admin controlled) ---------------- */
 function safeDestination(value) {
@@ -26,7 +27,7 @@ function MobileCategoryCircles() {
     <section className="artful-mobile-categories px-3 " aria-label="Shop by category" data-testid="mobile-category-circles">
       <div className="artful-mobile-category-track hide-scrollbar">
         {cats.map((c) => <Link key={c.slug} to={`/categories/${c.slug}`} className="artful-mobile-category" data-testid={`mobile-category-${c.slug}`}>
-          <div className="artful-mobile-category-image">{c.image ? <img src={c.image} alt={c.name} loading="lazy" /> : <span className="flex w-full h-full items-center justify-center text-plum text-lg">{String(c.name || "?").slice(0,1)}</span>}</div>
+          <div className="artful-mobile-category-image">{c.image ? <img src={imageUrl(c.image, 320)} alt={c.name} loading="lazy" decoding="async" /> : <span className="flex w-full h-full items-center justify-center text-plum text-lg">{String(c.name || "?").slice(0,1)}</span>}</div>
           <div className="artful-mobile-category-name text-ink-secondary">{c.name}</div>
         </Link>)}
       </div>
@@ -61,8 +62,8 @@ function HeroCarousel({ section, banners = [] }) {
           <div className="flex">
             {slides.map((slide, idx) => {
               const media = slide.mediaType === "video"
-                ? <video src={slide.media} muted autoPlay loop playsInline preload="metadata" className="artful-hero-media" data-testid={`hero-video-${idx}`} />
-                : <img src={slide.media} alt="ARTFUL home banner" loading={idx === 0 ? "eager" : "lazy"} className="artful-hero-media" data-testid={`hero-image-${idx}`} />;
+                ? <video src={slide.media} muted autoPlay loop playsInline preload="none" className="artful-hero-media" data-testid={`hero-video-${idx}`} />
+                : <img src={imageUrl(slide.media, 1400)} alt="ARTFUL home banner" loading={idx === 0 ? "eager" : "lazy"} decoding="async" className="artful-hero-media" data-testid={`hero-image-${idx}`} />;
               return <div key={slide.id || idx} className="min-w-0 flex-0-0-70 mx-auto px-1 md:px-3">
                 {slide.destination ? <a href={slide.destination} className="block" aria-label="Open banner destination">{media}</a> : media}
               </div>;
@@ -133,8 +134,9 @@ function CategoriesSection({ s }) {
             >
               <div className="relative aspect-[4/4.7] overflow-hidden bg-surface">
                 <img
-                  src={c.image}
+                  src={imageUrl(c.image, 520)}
                   alt={c.name}
+                  loading="lazy" decoding="async"
                   className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.04]"
                 />
                 <div className="absolute inset-x-3 top-3 flex items-center justify-between">
@@ -191,8 +193,8 @@ function BannerSection({ s }) {
   const href = safeDestination(s.destination_url || s.url || s.cta_link);
   if (!src) return null;
   const media = mediaType === "video"
-    ? <video src={src} muted autoPlay loop playsInline className="artful-hero-media" />
-    : <img src={src} alt="ARTFUL featured banner" loading="lazy" className="artful-hero-media" />;
+    ? <video src={src} muted autoPlay loop playsInline preload="none" className="artful-hero-media" />
+    : <img src={imageUrl(src, 1400)} alt="ARTFUL featured banner" loading="lazy" className="artful-hero-media" />;
   return <section className="container-artful py-5 lg:py-8" data-testid="featured-collection-banner"><div className="artful-hero-media-wrap rounded-[15px] overflow-hidden">{href ? <a href={href} className="block">{media}</a> : media}</div></section>;
 }
 
@@ -200,7 +202,7 @@ function StorySection({ s }) {
   return (
     <section className="container-artful py-16 lg:py-24" data-testid="brand-story-vignette">
       <div className="grid lg:grid-cols-2 gap-12 lg:gap-20 items-center">
-        <div className="relative aspect-[4/3] overflow-hidden hover-zoom"><img src={s.image} alt="story" className="w-full h-full object-cover" /></div>
+        <div className="relative aspect-[4/3] overflow-hidden hover-zoom"><img src={imageUrl(s.image, 1000)} alt="story" loading="lazy" decoding="async" className="w-full h-full object-cover" /></div>
         <div>
           <p className="label-caption mb-5">Our Story</p>
           <h2 className="section-title mb-6">{s.heading}</h2>

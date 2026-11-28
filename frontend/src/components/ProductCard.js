@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { Heart, Plus, ArrowRight } from "lucide-react";
 import { useStore } from "../context/StoreContext";
-import { inr, discountPct, cn } from "../lib/utils";
+import { inr, discountPct, cn, imageUrl } from "../lib/utils";
 
 const badgeStyles = {
   New: "bg-plum text-white border-plum",
@@ -43,9 +43,11 @@ export default function ProductCard({ product, index = 0 }) {
       >
         <Link to={`/products/${product.slug}`} className="block h-full" aria-label={`View ${product.name}`}>
           <img
-            src={imgs[hover && imgs[1] ? 1 : 0]}
+            src={imageUrl(imgs[hover && imgs[1] ? 1 : 0], 520)}
             alt={product.name}
             loading="lazy"
+            decoding="async"
+            fetchPriority={index === 0 ? "high" : "auto"}
             className="h-full w-full object-cover"
           />
         </Link>
