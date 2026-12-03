@@ -355,7 +355,7 @@ option,
 }
 
 @media (min-width: 768px) {
-  .artful-mobile-categories { padding-top: 6px; padding-bottom: 8px; }
+  .artful-mobile-categories { padding-top: 15px; padding-bottom: 20px; }
   .artful-mobile-category-track { padding-left: max(24px, calc((100vw - 1280px) / 2)); padding-right: max(24px, calc((100vw - 1280px) / 2)); }
 }
 @media (max-width: 767px) {
@@ -366,7 +366,7 @@ option,
 
 .artful-hero-media-wrap {
   padding: 15px;
-  background: rgb(var(--c-cream));
+  
 }
 
 .artful-hero-media {
@@ -493,7 +493,7 @@ b{
 /* ARTFUL responsive polish: consistent media frames and tighter premium spacing */
 .artful-product-grid > * { min-width: 0; }
 .artful-product-grid img { max-width: 100%; }
-.artful-hero-media-wrap { aspect-ratio: 2 / 1; padding: 8px 12px; }
+.artful-hero-media-wrap {  padding: 8px 12px; }
 
 .artful-hero-media { width: 100%; height: 100%; aspect-ratio: 2 / 1; object-fit: cover; display: block; }
 

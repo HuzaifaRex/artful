@@ -154,7 +154,7 @@ function CategoriesSection({ s }) {
   useEffect(() => { cachedGet("/categories").then(({ data }) => setCats(data.items || [])).catch(() => {}); }, []);
 
   return (
-    <section className="container-artful py-16 lg:py-20 disp" data-testid="featured-categories-section">
+    <section className="container-artful hidden py-16 lg:py-20 disp" data-testid="featured-categories-section">
       <style>{`
         @font-face {
           font-family: 'Arcon';
