@@ -21,7 +21,7 @@ function MobileCategoryCircles() {
   useEffect(() => { cachedGet("/categories").then(({ data }) => setCats(data.items || [])).catch(() => setCats([])); }, []);
   if (!cats.length) return null;
   return (
-    <section className="artful-mobile-categories px-3" aria-label="Shop by category" data-testid="mobile-category-circles">
+    <section className="artful-mobile-categories px-3 onmob" aria-label="Shop by category" data-testid="mobile-category-circles">
       <div className="artful-mobile-category-track hide-scrollbar">
         {cats.map((c) => <Link key={c.slug} to={`/categories/${c.slug}`} className="artful-mobile-category" data-testid={`mobile-category-${c.slug}`}>
           <div className="artful-mobile-category-image">{c.image ? <img src={c.image} alt={c.name} loading="lazy" decoding="async" /> : <span className="flex w-full h-full items-center justify-center text-plum text-lg">{String(c.name || "?").slice(0,1)}</span>}</div>
@@ -46,7 +46,7 @@ function MobileCategoryCircles() {
   useEffect(() => { cachedGet("/categories").then(({ data }) => setCats(data.items || [])).catch(() => setCats([])); }, []);
   if (!cats.length) return null;
   return (
-    <section className="artful-mobile-categories px-3" aria-label="Shop by category" data-testid="mobile-category-circles">
+    <section className="artful-mobile-categories px-3 ondes" aria-label="Shop by category" data-testid="mobile-category-circles">
       <div className="artful-mobile-category-track hide-scrollbar">
         {cats.map((c) => <Link key={c.slug} to={`/categories/${c.slug}`} className="artful-mobile-category" data-testid={`mobile-category-${c.slug}`}>
           <div className="artful-mobile-category-image">{c.image ? <img src={c.image} alt={c.name} loading="lazy" decoding="async" /> : <span className="flex w-full h-full items-center justify-center text-plum text-lg">{String(c.name || "?").slice(0,1)}</span>}</div>
