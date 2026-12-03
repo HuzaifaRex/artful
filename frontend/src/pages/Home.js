@@ -16,22 +16,6 @@ function cleanHomepageCopy(value) {
   return value;
 }
 
-// function MobileCategoryCircles() {
-//   const [cats, setCats] = useState([]);
-//   useEffect(() => { cachedGet("/categories").then(({ data }) => setCats(data.items || [])).catch(() => setCats([])); }, []);
-//   if (!cats.length) return null;
-//   return (
-//     <section className="artful-mobile-categories px-3 onmob" aria-label="Shop by category" data-testid="mobile-category-circles">
-//       <div className="artful-mobile-category-track hide-scrollbar">
-//         {cats.map((c) => <Link key={c.slug} to={`/categories/${c.slug}`} className="artful-mobile-category" data-testid={`mobile-category-${c.slug}`}>
-//           <div className="artful-mobile-category-image">{c.image ? <img src={c.image} alt={c.name} loading="lazy" decoding="async" /> : <span className="flex w-full h-full items-center justify-center text-plum text-lg">{String(c.name || "?").slice(0,1)}</span>}</div>
-//           <div className="artful-mobile-category-name text-ink-secondary">{c.name}</div>
-//         </Link>)}
-//       </div>
-//     </section>
-//   );
-// }
-
 /* ---------------- MEDIA-ONLY HERO CAROUSEL (admin controlled) ---------------- */
 function safeDestination(value) {
   const url = String(value || "").trim();
@@ -46,7 +30,7 @@ function MobileCategoryCircles() {
   useEffect(() => { cachedGet("/categories").then(({ data }) => setCats(data.items || [])).catch(() => setCats([])); }, []);
   if (!cats.length) return null;
   return (
-    <section className="artful-mobile-categories px-3 ondes" aria-label="Shop by category" data-testid="mobile-category-circles">
+    <section className="artful-mobile-categories px-3" aria-label="Shop by category" data-testid="mobile-category-circles">
       <div className="artful-mobile-category-track hide-scrollbar">
         {cats.map((c) => <Link key={c.slug} to={`/categories/${c.slug}`} className="artful-mobile-category" data-testid={`mobile-category-${c.slug}`}>
           <div className="artful-mobile-category-image">{c.image ? <img src={c.image} alt={c.name} loading="lazy" decoding="async" /> : <span className="flex w-full h-full items-center justify-center text-plum text-lg">{String(c.name || "?").slice(0,1)}</span>}</div>
@@ -99,31 +83,6 @@ function HeroCarousel({ section, banners = [] }) {
 }
 
 
-
-
-/* ---------------- OTHER SECTIONS ---------------- */
-function ProductRail({ heading, subheading, collectionSlug }) {
-  const [items, setItems] = useState(null);
-  useEffect(() => {
-    api.get(`/products?collection=${collectionSlug}&page_size=8`).then(({ data }) => setItems(data.items)).catch(() => setItems([]));
-  }, [collectionSlug]);
-  return (
-    <section className="container-artful py-16 lg:py-20" data-testid={`rail-${collectionSlug}`}>
-      <div className="flex items-end justify-between mb-10">
-        <div>
-          <h2 className="section-title">{heading}</h2>
-          {subheading && <p className="text-ink-secondary mt-2 max-w-md">{subheading}</p>}
-        </div>
-        <Link to={`/collections/${collectionSlug}`} className="btn-ghost !px-0 hidden sm:flex">View All <ArrowRight size={15} /></Link>
-      </div>
-      <div className="artful-product-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 sm:gap-x-5 gap-y-6 sm:gap-y-10">
-        {!items ? [0, 1, 2, 3].map((i) => <ProductSkeleton key={i} />)
-          : items.slice(0, 4).map((p, i) => <ProductCard key={p.id} product={p} index={i} />)}
-      </div>
-    </section>
-  );
-}
-
 function AllProductsSection() {
   const [items, setItems] = useState([]);
   const [page, setPage] = useState(1);
@@ -151,7 +110,7 @@ function AllProductsSection() {
   }, [loadNext, pages, page]);
   return (
     <section className="container-artful py-8 sm:py-10" data-testid="homepage-all-products">
-      <header className="text-center max-w-2xl mx-auto mb-6 sm:mb-8">
+      <header className="text-left w-full mb-6 sm:mb-8">
         <h2 className="section-title">Explore All ARTFUL Creations</h2>
         <p className="text-ink-secondary mt-2">Discover our complete collection of handcrafted pieces, gifts and everyday favourites.</p>
       </header>
@@ -167,17 +126,35 @@ function AllProductsSection() {
   );
 }
 
-
-
-
-
+/* ---------------- OTHER SECTIONS ---------------- */
+function ProductRail({ heading, subheading, collectionSlug }) {
+  const [items, setItems] = useState(null);
+  useEffect(() => {
+    api.get(`/products?collection=${collectionSlug}&page_size=8`).then(({ data }) => setItems(data.items)).catch(() => setItems([]));
+  }, [collectionSlug]);
+  return (
+    <section className="container-artful py-16 lg:py-20" data-testid={`rail-${collectionSlug}`}>
+      <div className="flex items-end justify-between mb-10">
+        <div>
+          <h2 className="section-title">{heading}</h2>
+          {subheading && <p className="text-ink-secondary mt-2 max-w-md">{subheading}</p>}
+        </div>
+        <Link to={`/collections/${collectionSlug}`} className="btn-ghost !px-0 hidden sm:flex">View All <ArrowRight size={15} /></Link>
+      </div>
+      <div className="artful-product-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 sm:gap-x-5 gap-y-6 sm:gap-y-10">
+        {!items ? [0, 1, 2, 3].map((i) => <ProductSkeleton key={i} />)
+          : items.slice(0, 4).map((p, i) => <ProductCard key={p.id} product={p} index={i} />)}
+      </div>
+    </section>
+  );
+}
 
 function CategoriesSection({ s }) {
   const [cats, setCats] = useState([]);
   useEffect(() => { cachedGet("/categories").then(({ data }) => setCats(data.items || [])).catch(() => {}); }, []);
 
   return (
-    <section className="container-artful hidden py-16 lg:py-20 disp" data-testid="featured-categories-section">
+    <section className="container-artful py-16 lg:py-20 disp" data-testid="featured-categories-section">
       <style>{`
         @font-face {
           font-family: 'Arcon';
@@ -338,32 +315,53 @@ function PromiseSection({ s }) {
   );
 }
 
+function isRemovedHomepageSection(section) {
+  const fields = [section?.heading, section?.title, section?.subheading, section?.description, section?.eyebrow];
+  return fields.some((value) => typeof value === "string" && /for every little things? you create/i.test(value.replace(/\s+/g, " ").trim()));
+}
+
+function isJustArrivedSection(section) {
+  const label = [section?.heading, section?.title, section?.collection_slug, section?.slug]
+    .filter(Boolean).join(" ").toLowerCase().replace(/[-_]+/g, " ");
+  return section?.type === "product_rail" && /just\s*arrived/.test(label);
+}
+
 export default function Home() {
   const [data, setData] = useState(null);
   useEffect(() => { api.get("/cms/homepage").then(({ data }) => setData(data)).catch(() => setData({ sections: [] })); }, []);
   if (!data) return <div className="min-h-screen" />;
 
-  const sections = (data.sections || []).map(cleanHomepageCopy).filter(s => [s.heading, s.title, s.subheading, s.description].filter(Boolean).join(" ").trim().length > 0 || s.type === "hero");
+  const sections = (data.sections || [])
+    .map(cleanHomepageCopy)
+    .filter((s) => !isRemovedHomepageSection(s))
+    .filter((s) => [s.heading, s.title, s.subheading, s.description].filter(Boolean).join(" ").trim().length > 0 || s.type === "hero");
   const heroSection = sections.find((s) => s.type === "hero");
+  const contentSections = sections.filter((s) => s.type !== "hero");
+  const justArrivedIndex = contentSections.findIndex(isJustArrivedSection);
+  const insertAfterIndex = justArrivedIndex >= 0 ? justArrivedIndex : contentSections.findIndex((s) => s.type === "product_rail");
+  let allProductsInserted = false;
 
   return (
     <div className="artful-homepage">
-      {heroSection && <HeroCarousel section={heroSection} banners={data.banners || []} />}
       <MobileCategoryCircles />
-      {sections.map((s) => {
+      {heroSection && <HeroCarousel section={heroSection} banners={data.banners || []} />}
+      {contentSections.map((s, index) => {
+        let sectionNode = null;
         switch (s.type) {
-          case "hero": return null; // rendered above, marquee follows
-          case "categories": return <CategoriesSection key={s.id} s={s} />;
-          case "product_rail": return <ProductRail key={s.id} heading={s.heading} subheading={s.subheading} collectionSlug={s.collection_slug} />;
-          case "occasion": return <OccasionSection key={s.id} s={s} />;
-          case "banner": return <BannerSection key={s.id} s={s} />;
-          case "story": return <StorySection key={s.id} s={s} />;
-          case "values": return <ValuesSection key={s.id} s={s} />;
-          case "promise": return <PromiseSection key={s.id} s={s} />;
-          default: return null;
+          case "categories": sectionNode = <CategoriesSection key={s.id} s={s} />; break;
+          case "product_rail": sectionNode = <ProductRail key={s.id} heading={s.heading} subheading={s.subheading} collectionSlug={s.collection_slug} />; break;
+          case "occasion": sectionNode = <OccasionSection key={s.id} s={s} />; break;
+          case "banner": sectionNode = <BannerSection key={s.id} s={s} />; break;
+          case "story": sectionNode = <StorySection key={s.id} s={s} />; break;
+          case "values": sectionNode = <ValuesSection key={s.id} s={s} />; break;
+          case "promise": sectionNode = <PromiseSection key={s.id} s={s} />; break;
+          default: break;
         }
+        const addAllProductsHere = !allProductsInserted && index === insertAfterIndex;
+        if (addAllProductsHere) allProductsInserted = true;
+        return <React.Fragment key={s.id || `${s.type}-${index}`}>{sectionNode}{addAllProductsHere && <AllProductsSection />}</React.Fragment>;
       })}
-      <AllProductsSection />
+      {!allProductsInserted && <AllProductsSection />}
     </div>
   );
 }
