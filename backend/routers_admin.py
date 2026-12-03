@@ -40,6 +40,75 @@ def _normalize_bulk_order(config, default_unit="pieces"):
     return {**config, "min_quantity_unit": unit, "tiers": tiers}
 
 
+async def _refresh_inventory_status(product_id):
+    prod = await db.products.find_one({"id": product_id}, {"stock":1,"reserved":1,"status":1,"variants":1,"variants_enabled":1,"_id":0})
+    if not prod:
+        return
+    if prod.get("variants_enabled") and prod.get("variants"):
+        has_available = any(v.get("available") is not False and int(v.get("stock",0) or 0) - int(v.get("reserved",0) or 0) > 0 for v in prod["variants"])
+    else:
+        has_available = int(prod.get("stock",0) or 0) - int(prod.get("reserved",0) or 0) > 0
+    next_status = "Active" if has_available and prod.get("status") == "Out of Stock" else ("Out of Stock" if not has_available and prod.get("status") == "Active" else prod.get("status"))
+    if next_status != prod.get("status"):
+        await db.products.update_one({"id": product_id}, {"$set": {"status": next_status}})
+
+
+async def _adjust_order_line_inventory(line, action, qty):
+    """Apply delivered/returned/cancelled stock changes to a variant or legacy product."""
+    pid, vid = line.get("product_id"), line.get("variant_id")
+    if vid:
+        if action == "delivered":
+            await db.products.update_one({"id": pid, "variants.id": vid}, {"$inc": {"variants.$.reserved": -qty, "variants.$.stock": -qty}})
+        elif action == "release":
+            await db.products.update_one({"id": pid, "variants.id": vid}, {"$inc": {"variants.$.reserved": -qty}})
+        elif action == "return":
+            await db.products.update_one({"id": pid, "variants.id": vid}, {"$inc": {"variants.$.stock": qty}})
+    else:
+        if action == "delivered":
+            await db.products.update_one({"id": pid}, {"$inc": {"reserved": -qty, "stock": -qty}})
+        elif action == "release":
+            await db.products.update_one({"id": pid}, {"$inc": {"reserved": -qty}})
+        elif action == "return":
+            await db.products.update_one({"id": pid}, {"$inc": {"stock": qty}})
+
+
+def _normalize_variants(rows, existing=None):
+    """Validate arbitrary sellable variants while preserving their reserved inventory."""
+    old = {str(v.get("id")): v for v in (existing or []) if isinstance(v, dict)}
+    normalized, seen = [], set()
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        vid = str(row.get("id") or uuid.uuid4())
+        if vid in seen:
+            raise HTTPException(400, "Variant IDs must be unique.")
+        seen.add(vid)
+        try:
+            price = max(0, int(round(float(row.get("price", 0)))))
+            stock = max(0, int(row.get("stock", 0)))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Variant price and stock must be valid numbers.")
+        options = row.get("options") or row.get("attributes") or {}
+        if not isinstance(options, dict):
+            raise HTTPException(400, "Variant options must be an object of option names and values.")
+        options = {str(k).strip(): str(v).strip() for k, v in options.items() if str(k).strip() and str(v).strip()}
+        images = row.get("images") if isinstance(row.get("images"), list) else ([row.get("image")] if row.get("image") else [])
+        prior = old.get(vid, {})
+        reserved = max(0, _int_num(prior.get("reserved", 0), 0))
+        if stock < reserved:
+            raise HTTPException(400, f"Variant {row.get('label') or vid} has {reserved} reserved units; stock cannot be reduced below that amount.")
+        normalized.append({"id": vid, "label": str(row.get("label") or row.get("name") or " / ".join(options.values()) or "Variant").strip(),
+            "name": str(row.get("name") or row.get("label") or "").strip() or None,
+            "options": options, "price": price, "compare_at_price": max(price, _int_num(row.get("compare_at_price"), price)),
+            "sku": str(row.get("sku") or "").strip(), "stock": stock, "reserved": reserved,
+            "available": row.get("available") is not False, "images": [str(x) for x in images if x],
+            "image": (images[0] if images else row.get("image"))})
+    removed_with_reservations = [v for vid, v in old.items() if vid not in seen and int(v.get("reserved", 0) or 0) > 0]
+    if removed_with_reservations:
+        raise HTTPException(400, "A variant with reserved customer orders cannot be deleted until those orders are completed or cancelled.")
+    return normalized
+
+
 async def audit(admin, action, resource, resource_id=None, before=None, after=None, request=None):
     await db.audit_logs.insert_one({
         "id": str(uuid.uuid4()), "admin_id": admin.get("id"), "admin_email": admin.get("email"),
@@ -204,12 +273,17 @@ async def dashboard(from_date: str = "", to_date: str = "", granularity: str = "
     stock_value = 0
     stock_units = 0
     reserved_units = 0
-    async for p in db.products.find({"status": {"$ne": "Archived"}, "product_type": {"$ne": "customizable"}}, {"stock": 1, "reserved": 1, "price": 1, "_id": 0}):
-        stock = int(p.get("stock", 0) or 0)
-        reserved = int(p.get("reserved", 0) or 0)
+    async for p in db.products.find({"status": {"$ne": "Archived"}, "product_type": {"$ne": "customizable"}}, {"stock": 1, "reserved": 1, "price": 1, "variants": 1, "variants_enabled": 1, "_id": 0}):
+        if p.get("variants_enabled") and p.get("variants"):
+            stock = sum(int(v.get("stock", 0) or 0) for v in p["variants"])
+            reserved = sum(int(v.get("reserved", 0) or 0) for v in p["variants"])
+            stock_value += sum(int(v.get("stock", 0) or 0) * float(p.get("price", 0) or 0) for v in p["variants"])
+        else:
+            stock = int(p.get("stock", 0) or 0)
+            reserved = int(p.get("reserved", 0) or 0)
+            stock_value += stock * float(p.get("price", 0) or 0)
         stock_units += stock
         reserved_units += reserved
-        stock_value += stock * float(p.get("price", 0) or 0)
 
     return {
         "period": {"from": start.isoformat(), "to": end.isoformat(), "granularity": granularity},
@@ -254,16 +328,26 @@ async def inventory_summary(admin: dict = Depends(require_permission("catalog"))
     cats = await _category_names()
     total_products = in_stock = low_stock = out_of_stock = 0
     total_units = reserved_units = total_stock_value = 0
-    async for p in db.products.find(base, {"stock":1,"reserved":1,"cost_price":1,"price":1,"low_stock_threshold":1,"_id":0}):
+    async for p in db.products.find(base, {"stock":1,"reserved":1,"cost_price":1,"price":1,"low_stock_threshold":1,"variants":1,"variants_enabled":1,"_id":0}):
         total_products += 1
-        stock = max(0, _int_num(p.get("stock")))
-        reserved = max(0, _int_num(p.get("reserved")))
-        available = max(0, stock - reserved)
         threshold = max(0, _int_num(p.get("low_stock_threshold"), 5))
+        if p.get("variants_enabled") and p.get("variants"):
+            stock = sum(max(0, _int_num(v.get("stock"))) for v in p["variants"])
+            reserved = sum(max(0, _int_num(v.get("reserved"))) for v in p["variants"])
+            variant_availability = [max(0, _int_num(v.get("stock")) - _int_num(v.get("reserved"))) if v.get("available") is not False else 0 for v in p["variants"]]
+            has_available = any(x > 0 for x in variant_availability)
+            is_low = has_available and any(0 < x <= threshold for x in variant_availability)
+            total_stock_value += sum(max(0, _int_num(v.get("stock"))) * _num(p.get("cost_price"), 0) for v in p["variants"])
+        else:
+            stock = max(0, _int_num(p.get("stock")))
+            reserved = max(0, _int_num(p.get("reserved")))
+            available = max(0, stock - reserved)
+            has_available = available > 0
+            is_low = has_available and available <= threshold
+            total_stock_value += stock * _num(p.get("cost_price"), 0)
         total_units += stock; reserved_units += reserved
-        total_stock_value += stock * _num(p.get("cost_price"), 0)
-        if available <= 0: out_of_stock += 1
-        elif available <= threshold: low_stock += 1
+        if not has_available: out_of_stock += 1
+        elif is_low: low_stock += 1
         else: in_stock += 1
     return {
         "total_products": total_products, "in_stock": in_stock, "low_stock": low_stock,
@@ -288,11 +372,18 @@ async def inventory_list(q: str = "", category: str = "", status: str = "", page
         category_slug = p.get("category_slug") or ""
         if category and category_slug != category:
             continue
-        stock = max(0, _int_num(p.get("stock")))
-        reserved = max(0, _int_num(p.get("reserved")))
-        available = max(0, stock - reserved)
         threshold = max(0, _int_num(p.get("low_stock_threshold"), 5))
-        state = "out" if available <= 0 else ("low" if available <= threshold else "healthy")
+        if p.get("variants_enabled") and p.get("variants"):
+            stock = sum(max(0, _int_num(v.get("stock"))) for v in p["variants"])
+            reserved = sum(max(0, _int_num(v.get("reserved"))) for v in p["variants"])
+            available = sum(max(0, _int_num(v.get("stock")) - _int_num(v.get("reserved"))) for v in p["variants"] if v.get("available") is not False)
+            is_low = any(0 < max(0, _int_num(v.get("stock")) - _int_num(v.get("reserved"))) <= threshold for v in p["variants"] if v.get("available") is not False)
+        else:
+            stock = max(0, _int_num(p.get("stock")))
+            reserved = max(0, _int_num(p.get("reserved")))
+            available = max(0, stock - reserved)
+            is_low = 0 < available <= threshold
+        state = "out" if available <= 0 else ("low" if is_low else "healthy")
         if status and state != status:
             continue
         cost = _num(p.get("cost_price"), 0)
@@ -320,7 +411,12 @@ async def inventory_detail(pid: str, admin: dict = Depends(require_permission("c
     if p.get("product_type") == "customizable":
         raise HTTPException(400, "Customizable print products are made to order and do not use inventory.")
     cats = await _category_names()
-    stock = max(0, _int_num(p.get("stock"))); reserved = max(0, _int_num(p.get("reserved"))); available = max(0, stock-reserved)
+    if p.get("variants_enabled") and p.get("variants"):
+        stock = sum(max(0, _int_num(v.get("stock"))) for v in p["variants"])
+        reserved = sum(max(0, _int_num(v.get("reserved"))) for v in p["variants"])
+        available = sum(max(0, _int_num(v.get("stock")) - _int_num(v.get("reserved"))) for v in p["variants"] if v.get("available") is not False)
+    else:
+        stock = max(0, _int_num(p.get("stock"))); reserved = max(0, _int_num(p.get("reserved"))); available = max(0, stock-reserved)
     p = clean(p); p.update({"stock":stock,"reserved":reserved,"available":available,"cost_price":round(_num(p.get("cost_price")),2),"price":round(_num(p.get("price")),2),"mrp":round(_num(p.get("mrp"),_num(p.get("compare_at_price"))),2),"category_name":cats.get(p.get("category_slug"),p.get("category_slug") or "Uncategorized")})
     movements = [clean(x) async for x in db.inventory_transactions.find({"product_id": pid}, {"_id":0}).sort("at", -1).limit(50)]
     return {"product": p, "movements": movements}
@@ -356,6 +452,24 @@ async def inventory_adjust(payload: dict, request: Request, admin: dict = Depend
         raise HTTPException(400, "Enter a valid stock change.")
     reason = str(payload.get("reason") or "Manual Adjustment").strip()[:100]
     if delta == 0: raise HTTPException(400, "Stock change must not be zero.")
+    variant_id = str(payload.get("variant_id") or "")
+    if p.get("variants_enabled") and p.get("variants"):
+        if not variant_id:
+            raise HTTPException(400, "Select a specific variant to adjust stock for this product.")
+        variant = next((v for v in p.get("variants", []) if str(v.get("id")) == variant_id), None)
+        if not variant:
+            raise HTTPException(404, "Variant not found.")
+        old_stock = max(0, _int_num(variant.get("stock"))); reserved = max(0, _int_num(variant.get("reserved")))
+        proposed_stock = max(0, old_stock + delta)
+        if proposed_stock < reserved:
+            raise HTTPException(400, f"Cannot reduce variant stock below {reserved} reserved units.")
+        result = await db.products.update_one({"id": pid, "variants.id": variant_id}, {"$set": {"variants.$.stock": proposed_stock, "updated_at": now_iso()}})
+        if result.modified_count != 1:
+            raise HTTPException(409, "Variant stock changed. Refresh and try again.")
+        await _refresh_inventory_status(pid)
+        await db.inventory_transactions.insert_one({"id":str(uuid.uuid4()),"product_id":pid,"variant_id":variant_id,"change":proposed_stock-old_stock,"reason":reason,"notes":payload.get("notes"),"admin":admin["email"],"at":now_iso(),"source":"manual_variant"})
+        await audit(admin, "inventory_adjust", "product_variant", f"{pid}:{variant_id}", before={"stock":old_stock}, after={"stock":proposed_stock,"change":proposed_stock-old_stock,"reason":reason}, request=request)
+        return {"ok":True,"stock":proposed_stock,"reserved":reserved,"available":max(0,proposed_stock-reserved),"variant_id":variant_id}
     old_stock = max(0, _int_num(p.get("stock"))); reserved = max(0, _int_num(p.get("reserved")))
     proposed_stock = max(0, old_stock + delta)
     if proposed_stock < reserved: raise HTTPException(400, f"Cannot reduce stock below {reserved} reserved units.")
@@ -365,6 +479,18 @@ async def inventory_adjust(payload: dict, request: Request, admin: dict = Depend
     elif available > 0 and p.get("status") == "Out of Stock": upd["status"] = "Active"
     await db.products.update_one({"id": pid}, {"$set": upd})
     updated_product = await db.products.find_one({"id": pid}, {"_id": 0})
+    if updated_product.get("variants_enabled") and updated_product.get("variants"):
+        has_variant_stock = any(v.get("available") is not False and int(v.get("stock", 0) or 0) - int(v.get("reserved", 0) or 0) > 0 for v in updated_product["variants"])
+        desired_status = "Active" if has_variant_stock else "Out of Stock"
+        if updated_product.get("status") in ("Active", "Out of Stock") and updated_product.get("status") != desired_status:
+            await db.products.update_one({"id": pid}, {"$set": {"status": desired_status}})
+            updated_product["status"] = desired_status
+        old_variants = {v.get("id"): v for v in p.get("variants", [])}
+        for variant in updated_product["variants"]:
+            old_variant = old_variants.get(variant.get("id"), {})
+            delta = int(variant.get("stock", 0) or 0) - int(old_variant.get("stock", 0) or 0)
+            if delta:
+                await db.inventory_transactions.insert_one({"id":str(uuid.uuid4()),"product_id":pid,"variant_id":variant.get("id"),"change":delta,"reason":"Variant stock adjustment","admin":admin["email"],"at":now_iso(),"source":"variant_edit"})
     await _notify_out_of_stock(updated_product, str(p.get("status") or ""))
     await db.inventory_transactions.insert_one({"id":str(uuid.uuid4()),"product_id":pid,"change":proposed_stock-old_stock,"reason":reason,"notes":payload.get("notes"),"admin":admin["email"],"at":now_iso(),"source":"manual"})
     await audit(admin, "inventory_adjust", "product", pid, before={"stock":old_stock}, after={"stock":proposed_stock,"change":proposed_stock-old_stock,"reason":reason}, request=request)
@@ -539,11 +665,18 @@ async def admin_products_summary(admin: dict = Depends(require_permission("catal
     draft = await db.products.count_documents({"status": "Draft"})
     out = await db.products.count_documents({"$or": [{"status": "Out of Stock"}, {"stock": {"$lte": 0}}], "status": {"$ne": "Archived"}})
     low = 0; units = 0; value = 0
-    async for prod in db.products.find({"status": {"$ne": "Archived"}}, {"stock":1,"reserved":1,"low_stock_threshold":1,"cost_price":1,"_id":0}):
-        stock = _int_num(prod.get("stock"), 0); reserved = _int_num(prod.get("reserved"), 0); available = max(0, stock - reserved)
+    async for prod in db.products.find({"status": {"$ne": "Archived"}}, {"stock":1,"reserved":1,"variants":1,"variants_enabled":1,"low_stock_threshold":1,"cost_price":1,"_id":0}):
+        if prod.get("variants_enabled") and prod.get("variants"):
+            stock = sum(_int_num(v.get("stock"),0) for v in prod["variants"])
+            reserved = sum(_int_num(v.get("reserved"),0) for v in prod["variants"])
+            available_values = [max(0,_int_num(v.get("stock"),0)-_int_num(v.get("reserved"),0)) for v in prod["variants"] if v.get("available") is not False]
+            is_low = any(0 < a <= _int_num(prod.get("low_stock_threshold"),5) for a in available_values)
+        else:
+            stock = _int_num(prod.get("stock"), 0); reserved = _int_num(prod.get("reserved"), 0)
+            is_low = 0 < max(0,stock-reserved) <= _int_num(prod.get("low_stock_threshold"),5)
         units += stock
         value += stock * _num(prod.get("cost_price"), 0)
-        if available > 0 and available <= _int_num(prod.get("low_stock_threshold"), 5): low += 1
+        if is_low: low += 1
     return {"total": total, "active": active, "draft": draft, "out_of_stock": out, "low_stock": low, "stock_units": units, "inventory_value": round(value, 2)}
 
 
@@ -584,15 +717,25 @@ async def create_product(payload: dict, request: Request, admin: dict = Depends(
            "status": ("Draft" if is_customizable and payload.get("status") == "Out of Stock" else payload.get("status", "Draft")), "badges": payload.get("badges", []),
            "sections": payload.get("sections", []),
            "occasion": payload.get("occasion", []), "recipient": payload.get("recipient", []),
-           "rating": 0, "review_count": 0, "variants": payload.get("variants", []),
+           "rating": 0, "review_count": 0, "variants_enabled": bool(payload.get("variants_enabled", bool(payload.get("variants")))), "variants": _normalize_variants(payload.get("variants", [])),
            "product_type": product_type,
            "customization": payload.get("customization", {"enabled": False, "options": [], "pricing": {"mode": "base_addons", "quantity_tiers": [], "rules": []}, "artwork": {"enabled": False, "required": False, "formats": ["pdf", "jpg", "png"], "max_size_mb": 20, "max_files": 1, "instructions": ""}}),
            "bulk_order": bulk_order,
            "personalization": payload.get("personalization", {"enabled": False}),
            "seo": payload.get("seo", {"title": f"{name} — ARTFUL", "description": payload.get("short_description", "")}),
            "views": 0, "sales_count": 0, "created_at": now_iso(), "updated_at": now_iso()}
+    if doc.get("variants_enabled") and not doc.get("variants"):
+        raise HTTPException(400, "Add at least one variant or disable variants for this product.")
+    if doc.get("variants_enabled") and doc.get("variants"):
+        has_variant_stock = any(v.get("available") is not False and int(v.get("stock", 0) or 0) - int(v.get("reserved", 0) or 0) > 0 for v in doc["variants"])
+        if doc.get("status") == "Active" and not has_variant_stock: doc["status"] = "Out of Stock"
+        elif doc.get("status") == "Out of Stock" and has_variant_stock: doc["status"] = "Active"
     await db.products.insert_one(doc)
-    if not is_customizable and int(doc.get("stock", 0) or 0) > 0:
+    if doc.get("variants_enabled"):
+        for variant in doc.get("variants", []):
+            if int(variant.get("stock", 0) or 0) > 0:
+                await db.inventory_transactions.insert_one({"id":str(uuid.uuid4()),"product_id":doc["id"],"variant_id":variant["id"],"change":int(variant["stock"]),"reason":"Initial Variant Stock","admin":admin["email"],"at":now_iso(),"source":"variant_create"})
+    if not is_customizable and not doc.get("variants_enabled") and int(doc.get("stock", 0) or 0) > 0:
         await db.inventory_transactions.insert_one({"id":str(uuid.uuid4()),"product_id":doc["id"],"change":int(doc["stock"]),"reason":"Initial Stock","admin":admin["email"],"at":now_iso(),"source":"product_create"})
     await audit(admin, "create", "product", doc["id"], after={"name": name, "price": doc["price"]}, request=request)
     return clean(doc)
@@ -614,6 +757,12 @@ async def update_product(pid: str, payload: dict, request: Request, admin: dict 
     fields = {k: v for k, v in payload.items() if k not in ("id", "_id", "created_at", "reserved", "sales_count", "views")}
     if "description" in fields:
         fields["description"] = sanitize_html(fields.get("description", ""))
+    if "variants" in fields:
+        fields["variants"] = _normalize_variants(fields.get("variants", []), p.get("variants", []))
+    if "variants_enabled" in fields:
+        fields["variants_enabled"] = bool(fields.get("variants_enabled"))
+    if fields.get("variants_enabled", p.get("variants_enabled", False)) and not fields.get("variants", p.get("variants", [])):
+        raise HTTPException(400, "Add at least one variant or disable variants for this product.")
     if "mrp" in fields and "compare_at_price" not in fields:
         fields["compare_at_price"] = fields.get("mrp")
     if "compare_at_price" in fields and "mrp" not in fields:
@@ -650,13 +799,25 @@ async def update_product(pid: str, payload: dict, request: Request, admin: dict 
             fields["status"] = "Draft"
     fields["updated_at"] = now_iso()
     old_stock = _int_num(p.get("stock"),0); new_stock = _int_num(fields.get("stock"), old_stock)
-    if "stock" in fields and not is_customizable:
+    if "stock" in fields and not is_customizable and not fields.get("variants_enabled", p.get("variants_enabled", False)):
         reserved = _int_num(p.get("reserved"), 0)
         available = max(0, new_stock - reserved)
         if available <= 0 and fields.get("status", p.get("status")) == "Active": fields["status"] = "Out of Stock"
         elif available > 0 and fields.get("status", p.get("status")) == "Out of Stock": fields["status"] = "Active"
     await db.products.update_one({"id": pid}, {"$set": fields})
     updated_product = await db.products.find_one({"id": pid}, {"_id": 0})
+    if updated_product.get("variants_enabled") and updated_product.get("variants"):
+        has_variant_stock = any(v.get("available") is not False and int(v.get("stock", 0) or 0) - int(v.get("reserved", 0) or 0) > 0 for v in updated_product["variants"])
+        desired_status = "Active" if has_variant_stock else "Out of Stock"
+        if updated_product.get("status") in ("Active", "Out of Stock") and updated_product.get("status") != desired_status:
+            await db.products.update_one({"id": pid}, {"$set": {"status": desired_status}})
+            updated_product["status"] = desired_status
+        old_variants = {v.get("id"): v for v in p.get("variants", [])}
+        for variant in updated_product["variants"]:
+            old_variant = old_variants.get(variant.get("id"), {})
+            delta = int(variant.get("stock", 0) or 0) - int(old_variant.get("stock", 0) or 0)
+            if delta:
+                await db.inventory_transactions.insert_one({"id":str(uuid.uuid4()),"product_id":pid,"variant_id":variant.get("id"),"change":delta,"reason":"Variant stock adjustment","admin":admin["email"],"at":now_iso(),"source":"variant_edit"})
     await _notify_out_of_stock(updated_product, str(p.get("status") or ""))
     if "stock" in fields and new_stock != old_stock and not is_customizable:
         await db.inventory_transactions.insert_one({"id":str(uuid.uuid4()),"product_id":pid,"change":new_stock-old_stock,"reason":"Manual Adjustment","admin":admin["email"],"at":now_iso(),"source":"product_edit"})
@@ -702,6 +863,18 @@ async def adjust_inventory(pid: str, payload: dict, request: Request, admin: dic
         upd["status"] = "Active"
     await db.products.update_one({"id": pid}, {"$set": upd})
     updated_product = await db.products.find_one({"id": pid}, {"_id": 0})
+    if updated_product.get("variants_enabled") and updated_product.get("variants"):
+        has_variant_stock = any(v.get("available") is not False and int(v.get("stock", 0) or 0) - int(v.get("reserved", 0) or 0) > 0 for v in updated_product["variants"])
+        desired_status = "Active" if has_variant_stock else "Out of Stock"
+        if updated_product.get("status") in ("Active", "Out of Stock") and updated_product.get("status") != desired_status:
+            await db.products.update_one({"id": pid}, {"$set": {"status": desired_status}})
+            updated_product["status"] = desired_status
+        old_variants = {v.get("id"): v for v in p.get("variants", [])}
+        for variant in updated_product["variants"]:
+            old_variant = old_variants.get(variant.get("id"), {})
+            delta = int(variant.get("stock", 0) or 0) - int(old_variant.get("stock", 0) or 0)
+            if delta:
+                await db.inventory_transactions.insert_one({"id":str(uuid.uuid4()),"product_id":pid,"variant_id":variant.get("id"),"change":delta,"reason":"Variant stock adjustment","admin":admin["email"],"at":now_iso(),"source":"variant_edit"})
     await _notify_out_of_stock(updated_product, str(p.get("status") or ""))
     await db.inventory_transactions.insert_one({"id": str(uuid.uuid4()), "product_id": pid,
         "change": change, "reason": reason, "admin": admin["email"], "at": now_iso()})
@@ -1019,21 +1192,23 @@ async def update_order_status(order_number: str, payload: dict, request: Request
             if l.get("product_type") == "customizable":
                 continue
             qty = _int_num(l.get("qty"),0)
-            await db.products.update_one({"id":l["product_id"]},{"$inc":{"reserved":-qty,"stock":-qty}})
-            prod=await db.products.find_one({"id":l["product_id"]},{"stock":1,"reserved":1,"status":1,"_id":0})
-            if prod and prod.get("status") == "Active" and int(prod.get("stock",0) or 0)-int(prod.get("reserved",0) or 0) <= 0:
+            await _adjust_order_line_inventory(l, "delivered", qty)
+            await _refresh_inventory_status(l["product_id"])
+            prod=await db.products.find_one({"id":l["product_id"]},{"stock":1,"reserved":1,"status":1,"variants":1,"variants_enabled":1,"_id":0})
+            if prod and not prod.get("variants_enabled") and prod.get("status") == "Active" and int(prod.get("stock",0) or 0)-int(prod.get("reserved",0) or 0) <= 0:
                 await db.products.update_one({"id":l["product_id"]},{"$set":{"status":"Out of Stock"}})
-            await db.inventory_transactions.insert_one({"id":str(uuid.uuid4()),"product_id":l["product_id"],"change":-qty,"reason":f"Order {o["order_number"]} delivered","admin":admin["email"],"at":now_iso(),"source":"order_delivered","order_number":o["order_number"]})
+            await db.inventory_transactions.insert_one({"id":str(uuid.uuid4()),"product_id":l["product_id"],"variant_id":l.get("variant_id"),"change":-qty,"reserved_change":-qty,"reason":f"Order {o["order_number"]} delivered","admin":admin["email"],"at":now_iso(),"source":"order_delivered","order_number":o["order_number"]})
     elif new_status == "Cancelled" and old_status not in ("Cancelled","Returned","Refunded"):
         for l in o.get("items", []):
             if l.get("product_type") == "customizable":
                 continue
             qty = _int_num(l.get("qty"),0)
-            await db.products.update_one({"id":l["product_id"]},{"$inc":{"reserved":-qty}})
-            prod=await db.products.find_one({"id":l["product_id"]},{"stock":1,"reserved":1,"status":1,"_id":0})
-            if prod and prod.get("status") == "Out of Stock" and int(prod.get("stock",0) or 0)-int(prod.get("reserved",0) or 0) > 0:
+            await _adjust_order_line_inventory(l, "release", qty)
+            await _refresh_inventory_status(l["product_id"])
+            prod=await db.products.find_one({"id":l["product_id"]},{"stock":1,"reserved":1,"status":1,"variants":1,"variants_enabled":1,"_id":0})
+            if prod and not prod.get("variants_enabled") and prod.get("status") == "Out of Stock" and int(prod.get("stock",0) or 0)-int(prod.get("reserved",0) or 0) > 0:
                 await db.products.update_one({"id":l["product_id"]},{"$set":{"status":"Active"}})
-            await db.inventory_transactions.insert_one({"id":str(uuid.uuid4()),"product_id":l["product_id"],"change":0,"reason":f"Order {o["order_number"]} cancelled; reservation released","admin":admin["email"],"at":now_iso(),"source":"order_cancel","order_number":o["order_number"]})
+            await db.inventory_transactions.insert_one({"id":str(uuid.uuid4()),"product_id":l["product_id"],"variant_id":l.get("variant_id"),"change":0,"reserved_change":-qty,"reason":f"Order {o["order_number"]} cancelled; reservation released","admin":admin["email"],"at":now_iso(),"source":"order_cancel","order_number":o["order_number"]})
     elif new_status == "Returned" and old_status not in ("Returned","Refunded"):
         if old_status != "Delivered":
             raise HTTPException(400, "Only delivered orders can be marked as returned.")
@@ -1043,11 +1218,12 @@ async def update_order_status(order_number: str, payload: dict, request: Request
                 if l.get("product_type") == "customizable":
                     continue
                 qty = _int_num(l.get("qty"),0)
-                await db.products.update_one({"id":l["product_id"]},{"$inc":{"stock":qty}})
+                await _adjust_order_line_inventory(l, "return", qty)
+                await _refresh_inventory_status(l["product_id"])
                 prod=await db.products.find_one({"id":l["product_id"]},{"stock":1,"reserved":1,"status":1,"_id":0})
                 if prod and prod.get("status") == "Out of Stock" and int(prod.get("stock",0) or 0)-int(prod.get("reserved",0) or 0) > 0:
                     await db.products.update_one({"id":l["product_id"]},{"$set":{"status":"Active"}})
-                await db.inventory_transactions.insert_one({"id":str(uuid.uuid4()),"product_id":l["product_id"],"change":qty,"reason":f"Return {o["order_number"]} - Resellable","admin":admin["email"],"at":now_iso(),"source":"return_resellable","order_number":o["order_number"]})
+                await db.inventory_transactions.insert_one({"id":str(uuid.uuid4()),"product_id":l["product_id"],"variant_id":l.get("variant_id"),"change":qty,"reason":f"Return {o["order_number"]} - Resellable","admin":admin["email"],"at":now_iso(),"source":"return_resellable","order_number":o["order_number"]})
     await db.orders.update_one({"order_number": order_number},
         {"$set": {"status": new_status, "updated_at": now_iso()},
          "$push": {"status_history": {"status": new_status, "at": now_iso(), "note": payload.get("note", "")}}})
@@ -1856,6 +2032,24 @@ async def get_settings(admin: dict = Depends(require_permission("settings"))):
 @router.put("/settings")
 async def update_settings(payload: dict, request: Request, admin: dict = Depends(require_permission("settings"))):
     fields = {k: v for k, v in payload.items() if k not in ("id", "_id", "integrations")}
+    if "tax_rate" in fields:
+        try:
+            fields["tax_rate"] = max(0.0, min(100.0, float(fields["tax_rate"] or 0)))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "GST rate must be a number between 0 and 100.")
+    if "other_tax_rate" in fields:
+        try:
+            fields["other_tax_rate"] = max(0.0, min(100.0, float(fields["other_tax_rate"] or 0)))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Other tax rate must be a number between 0 and 100.")
+    if "other_tax_label" in fields:
+        fields["other_tax_label"] = str(fields["other_tax_label"] or "Other tax / cess").strip()[:80]
+    if "tax_inclusive" in fields:
+        fields["tax_inclusive"] = bool(fields["tax_inclusive"])
+    if "tax_shipping" in fields:
+        fields["tax_shipping"] = bool(fields["tax_shipping"])
+    if "business_state" in fields:
+        fields["business_state"] = str(fields["business_state"] or "Madhya Pradesh").strip()
     if "footer_description" in fields and isinstance(fields["footer_description"], str):
         fields["footer_description"] = sanitize_html(fields["footer_description"])
     await db.settings.update_one({"id": "store"}, {"$set": fields}, upsert=True)

@@ -9,6 +9,7 @@ import { PageLoader } from "../components/Loader";
 import { inr, discountPct, INDIAN_STATES } from "../lib/utils";
 import { toast } from "sonner";
 
+const COLOR_SWATCHES = { black: "#171717", white: "#ffffff", red: "#dc2626", blue: "#2563eb", green: "#16a34a", yellow: "#eab308", pink: "#ec4899", purple: "#9333ea", orange: "#f97316", brown: "#92400e", grey: "#9ca3af", gray: "#9ca3af", navy: "#1e3a8a", beige: "#d6c3a1", cream: "#f5f0df" };
 function Accordion({ title, children, open }) {
   const [isOpen, setIsOpen] = useState(open);
   return (
@@ -30,6 +31,11 @@ export default function ProductDetail() {
   const [related, setRelated] = useState([]);
   const [reviews, setReviews] = useState([]);
   const [activeImg, setActiveImg] = useState(0);
+  const [zoomPoint, setZoomPoint] = useState({ x: 50, y: 50, active: false });
+  const [touchZoom, setTouchZoom] = useState(false);
+  const [touchZoomScale, setTouchZoomScale] = useState(1);
+  const touchStartRef = React.useRef(null);
+  const [selectedVariantId, setSelectedVariantId] = useState("");
   const [qty, setQty] = useState(1);
   const [customQtyMode, setCustomQtyMode] = useState(false);
   const [quantityDisplayBasis, setQuantityDisplayBasis] = useState("pcs");
@@ -49,7 +55,7 @@ export default function ProductDetail() {
   const [artworkUploading, setArtworkUploading] = useState(false);
 
   useEffect(() => {
-    setP(null); setActiveImg(0); setQty(1); setCustomQtyMode(false); setQuantityDisplayBasis("pcs"); setSizeDisplayBasis("per_unit"); setSelectedBulkTier(null); setCustomSelections({}); setSelectedSize(""); setCustomSize({ width: "", height: "" }); setGiftWrap(false); setMessage(""); setDeliveryState(""); setDeliveryResult(null); setArtwork([]);
+    setP(null); setActiveImg(0); setSelectedVariantId(""); setQty(1); setCustomQtyMode(false); setQuantityDisplayBasis("pcs"); setSizeDisplayBasis("per_unit"); setSelectedBulkTier(null); setCustomSelections({}); setSelectedSize(""); setCustomSize({ width: "", height: "" }); setGiftWrap(false); setMessage(""); setDeliveryState(""); setDeliveryResult(null); setArtwork([]);
     api.get(`/products/${slug}`).then(({ data }) => setP(data)).catch(() => setP(false));
     api.get(`/products/${slug}/related`).then(({ data }) => setRelated(data.items)).catch(() => {});
     api.get(`/products/${slug}/reviews`).then(({ data }) => setReviews(data.items)).catch(() => {});
@@ -122,12 +128,15 @@ export default function ProductDetail() {
   if (p === false) return <div className="container-artful py-24 text-center"><p className="font-serif text-3xl text-plum">Product not found</p><Link to="/shop" className="btn-outline mt-6">Back to Shop</Link></div>;
 
   const isCustomProduct = p.product_type === "customizable" || p.customization?.enabled;
-  const available = isCustomProduct ? 999999 : (p.stock || 0) - (p.reserved || 0);
-  const soldOut = p.status === "Out of Stock" || (!isCustomProduct && available <= 0);
-  const disc = discountPct(p.price, p.compare_at_price);
+  const variantsEnabled = p.variants_enabled !== false && Array.isArray(p.variants) && p.variants.length > 0;
+  const selectedVariant = variantsEnabled ? (p.variants.find(v => v.id === selectedVariantId) || p.variants.find(v => v.available !== false && Number(v.stock || 0) - Number(v.reserved || 0) > 0) || p.variants[0]) : null;
+  const variantUnavailable = !!selectedVariant && (selectedVariant.available === false || (Number(selectedVariant.stock ?? ((p.stock || 0) - (p.reserved || 0))) - Number(selectedVariant.reserved || 0)) <= 0);
+  const available = isCustomProduct ? 999999 : (selectedVariant ? Math.max(0, Number(selectedVariant.stock || 0) - Number(selectedVariant.reserved || 0)) : (p.stock || 0) - (p.reserved || 0));
+  const soldOut = isCustomProduct ? false : (variantsEnabled ? variantUnavailable : (p.status === "Out of Stock" || available <= 0));
+  const disc = discountPct(selectedVariant?.price ?? p.price, selectedVariant?.compare_at_price ?? p.compare_at_price);
   const saved = wishlist.includes(p.id);
   const galleryMedia = [
-    ...(p.images || []).map((src) => ({ type: "image", src })),
+    ...((selectedVariant?.images?.length ? selectedVariant.images : (selectedVariant?.image ? [selectedVariant.image] : p.images)) || []).map((src) => ({ type: "image", src })),
     ...(p.video ? [{ type: "video", src: p.video }] : []),
   ];
   const activeMedia = galleryMedia[activeImg] || galleryMedia[0] || null;
@@ -190,10 +199,12 @@ export default function ProductDetail() {
   const customOrderTotal = isOrderTotalPricing
     ? Math.max(0, customQuantityTotal + customAddons + (hasCustomDimensions ? sizeAddon : presetSizeAddon))
     : Math.max(0, customQuantityTotal + customAddons + (hasCustomDimensions ? sizeAddon : presetSizeAddon));
-  const displayPrice = customization?.enabled ? customOrderTotal : (selectedTier ? selectedTier.price : customBasePrice);
+  const displayPrice = customization?.enabled ? customOrderTotal : (selectedTier ? selectedTier.price : (selectedVariant ? Number(selectedVariant.price ?? customBasePrice) : customBasePrice));
   const bulkProductTotal = selectedTier ? selectedTier.price * selectedTier.min_quantity : 0;
   const opts = () => ({
     gift_wrap: giftWrap,
+    variant_id: selectedVariant?.id || null,
+    variant_options: selectedVariant?.options || selectedVariant?.attributes || {},
     personalization: message.trim() || null,
     bulk_locked: !customization?.enabled && bulkSelected,
     bulk_tier_quantity: selectedTier?.min_quantity || null,
@@ -237,8 +248,8 @@ export default function ProductDetail() {
     }
     return true;
   };
-  const handleAdd = () => { if (validateCustomization()) addToCart(p, qty, opts()); };
-  const handleBuy = () => { if (validateCustomization()) { addToCart(p, qty, opts()); navigate("/checkout"); } };
+  const handleAdd = () => { if (variantUnavailable) return toast.error("This variant is currently out of stock."); if (validateCustomization()) addToCart(p, qty, opts()); };
+  const handleBuy = () => { if (variantUnavailable) return toast.error("This variant is currently out of stock."); if (validateCustomization()) { addToCart(p, qty, opts()); navigate("/checkout"); } };
   const selectBulkTier = (tier) => {
     if (tier.min_quantity > available) return toast.error(`Only ${available} units are available for this bulk pack.`);
     setSelectedBulkTier(tier);
@@ -273,7 +284,7 @@ export default function ProductDetail() {
         <div className="flex flex-col-reverse sm:flex-row gap-4 min-w-0">
           <div className="flex sm:flex-col gap-3 overflow-x-auto sm:overflow-y-auto sm:max-h-[620px] pr-1">
             {galleryMedia.map((media, i) => (
-              <button key={`${media.type}-${i}`} onClick={() => setActiveImg(i)} className={`w-16 h-20 sm:w-18 sm:h-24 rounded-md shrink-0 overflow-hidden border bg-surface ${activeImg === i ? "border-plum ring-1 ring-plum/30" : "border-line"}`} data-testid={`thumb-${i}`}>
+              <button key={`${media.type}-${i}`} onClick={() => { setActiveImg(i); setTouchZoom(false); setTouchZoomScale(1); }} className={`w-16 h-16 sm:w-20 sm:h-20 rounded-md shrink-0 overflow-hidden border bg-surface ${activeImg === i ? "border-plum ring-1 ring-plum/30" : "border-line"}`} data-testid={`thumb-${i}`}>
                 {media.type === "video" ? (
                   <div className="relative w-full h-full bg-black">
                     <video src={media.src} muted playsInline preload="metadata" className="w-full h-full object-cover" />
@@ -285,11 +296,22 @@ export default function ProductDetail() {
               </button>
             ))}
           </div>
-          <div className="flex-1 min-w-0 relative overflow-hidden bg-surface rounded-xl h-[420px] sm:h-[520px] lg:h-[620px]">
+          <div className="artful-product-zoom aspect-square w-full flex-1 min-w-0 relative overflow-hidden bg-surface rounded-xl h-auto max-h-[620px]"
+            onMouseMove={(e) => { if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) { const r=e.currentTarget.getBoundingClientRect(); setZoomPoint({x:Math.max(0,Math.min(100,((e.clientX-r.left)/r.width)*100)),y:Math.max(0,Math.min(100,((e.clientY-r.top)/r.height)*100)),active:true}); } }}
+            onMouseLeave={() => setZoomPoint(p => ({...p,active:false}))}
+            onTouchStart={(e) => { if (e.touches.length === 2) { const dx=e.touches[0].clientX-e.touches[1].clientX; const dy=e.touches[0].clientY-e.touches[1].clientY; touchStartRef.current={distance:Math.hypot(dx,dy)}; } else if (e.touches.length === 1) touchStartRef.current={x:e.touches[0].clientX,y:e.touches[0].clientY}; }}
+            onTouchMove={(e) => { if (e.touches.length === 2 && touchStartRef.current?.distance) { const dx=e.touches[0].clientX-e.touches[1].clientX; const dy=e.touches[0].clientY-e.touches[1].clientY; const scale=Math.max(1,Math.min(3,Math.hypot(dx,dy)/touchStartRef.current.distance)); setTouchZoomScale(scale); setTouchZoom(scale>1.05); } }}
+            onTouchEnd={() => { touchStartRef.current=null; if (!touchZoom) setTouchZoomScale(1); }}
+            onDoubleClick={() => { setTouchZoom(v => !v); setTouchZoomScale(v => v > 1 ? 1 : 2); }}
+            >
             {activeMedia?.type === "video" ? (
               <video src={activeMedia.src} controls playsInline className="w-full h-full object-contain bg-black" data-testid="pdp-main-video" />
             ) : activeMedia?.src ? (
-              <img src={activeMedia.src} alt={p.name} className="w-full h-full object-contain bg-white" data-testid="pdp-main-image" />
+              <>
+              <img src={activeMedia.src} alt={p.name} className="w-full h-full object-contain bg-white transition-transform duration-100 md:!transform-none" style={touchZoom ? { transform: `scale(${touchZoomScale})`, transformOrigin: `${zoomPoint.x}% ${zoomPoint.y}%` } : undefined} loading="eager" decoding="async" data-testid="pdp-main-image" />
+              {zoomPoint.active && !touchZoom && <div aria-hidden="true" className="hidden md:block absolute top-3 right-3 w-[42%] h-[48%] rounded-lg border border-white shadow-xl pointer-events-none bg-white" style={{backgroundImage:`url("${activeMedia.src}")`,backgroundRepeat:"no-repeat",backgroundSize:"250% 250%",backgroundPosition:`${zoomPoint.x}% ${zoomPoint.y}%`}}/>}
+              <span className="md:hidden absolute bottom-3 right-3 rounded-full bg-black/60 text-white text-[10px] px-2 py-1 pointer-events-none">Pinch or double tap to zoom</span>
+              </>
             ) : (
               <div className="w-full h-full grid place-items-center text-sm text-ink-muted">No product media</div>
             )}
@@ -306,11 +328,38 @@ export default function ProductDetail() {
             <div className="flex items-center gap-1 mt-3">{[...Array(5)].map((_, i) => <Star key={i} size={15} className={i < Math.round(p.rating) ? "fill-gold text-gold" : "text-line"} />)}<span className="text-xs text-ink-muted ml-2">{p.rating} ({p.review_count})</span></div>
           )}
           {Number(p.pack_quantity || 1) > 1 && <p className="mt-3 text-lg capitalize text-ink-secondary" data-testid="pdp-pack-quantity">Product quantity: {Number(p.pack_quantity).toLocaleString("en-IN")} {p.quantity_unit || "pieces"}</p>}
+          {variantsEnabled && (() => {
+            const optionNames = [...new Set(p.variants.flatMap(v => Object.keys(v.options || v.attributes || {})))];
+            const chooseOption = (name, value) => {
+              const currentOptions = selectedVariant?.options || selectedVariant?.attributes || {};
+              const next = { ...currentOptions, [name]: value };
+              const matches = p.variants.filter(v => Object.entries(next).every(([k,val]) => String((v.options || v.attributes || {})[k] ?? "") === String(val)));
+              const match = matches.find(v => v.available !== false && Number(v.stock || 0) - Number(v.reserved || 0) > 0) || matches[0];
+              if (match) { setSelectedVariantId(match.id); setActiveImg(0); setTouchZoom(false); setTouchZoomScale(1); }
+            };
+            return <section className="mt-5 space-y-4" aria-label="Product variants" data-testid="pdp-variants">
+              {optionNames.length ? optionNames.map(name => {
+                const values = [...new Set(p.variants.map(v => (v.options || v.attributes || {})[name]).filter(Boolean))];
+                const selectedValue = (selectedVariant?.options || selectedVariant?.attributes || {})[name];
+                return <div key={name}><p className="label-caption mb-2">{name}: <span className="normal-case tracking-normal text-ink">{selectedValue || "Select"}</span></p><div className="flex flex-wrap gap-2">{values.map(value => {
+                  const candidates = p.variants.filter(v => String((v.options || v.attributes || {})[name]) === String(value));
+                  const optionVariant = candidates.find(v => v.available !== false && Number(v.stock ?? 0) - Number(v.reserved || 0) > 0) || candidates[0];
+                  const unavailable = !candidates.some(v => v.available !== false && Number(v.stock ?? 0) - Number(v.reserved || 0) > 0);
+                  const optionImage = optionVariant?.image || optionVariant?.images?.[0];
+                  const colorKey = String(value).toLowerCase().trim();
+                  const swatchColor = COLOR_SWATCHES[colorKey] || (/^#[0-9a-f]{3,8}$/i.test(colorKey) ? colorKey : null);
+                  const isColorOption = /colou?r/i.test(name);
+                  return <button key={`${name}-${value}`} type="button" disabled={unavailable} onClick={() => chooseOption(name,value)} aria-pressed={String(selectedValue)===String(value)} className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-sm transition-colors ${String(selectedValue)===String(value) ? "border-plum bg-plum text-white" : "border-line text-ink hover:border-plum"} ${unavailable ? "opacity-40 line-through cursor-not-allowed" : ""}`}>{optionImage && <img src={optionImage} alt="" loading="lazy" className="w-6 h-6 rounded-full object-contain bg-white border border-black/10"/>}{!optionImage && isColorOption && <span aria-hidden="true" className="w-4 h-4 rounded-full border border-black/20" style={{backgroundColor:swatchColor || "#ddd"}}/>}{value}</button>;
+                })}</div></div>;
+              }) : <div><p className="label-caption mb-3">Choose an option</p><div className="flex flex-wrap gap-2">{p.variants.map((variant,index)=>{const active=selectedVariant?.id===variant.id; const label=variant.label||variant.name||`Option ${index+1}`; const unavailable=variant.available===false||Number(variant.stock??0)-Number(variant.reserved||0)<=0; return <button key={variant.id||index} type="button" disabled={unavailable} onClick={()=>{setSelectedVariantId(variant.id);setActiveImg(0);setTouchZoom(false);setTouchZoomScale(1);}} aria-pressed={active} className={`rounded-full border px-4 py-2 text-sm ${active?"border-plum bg-plum text-white":"border-line text-ink hover:border-plum"} ${unavailable?"opacity-40 line-through":""}`}>{label}</button>;})}</div></div>}
+              {selectedVariant && <p className={`mt-2 text-xs ${variantUnavailable ? "text-red-600" : "text-ink-muted"}`}>{variantUnavailable ? "Out of stock" : `${Math.max(0, Number(selectedVariant.stock ?? available) - Number(selectedVariant.reserved || 0))} available`}{selectedVariant.sku ? ` · SKU ${selectedVariant.sku}` : ""}</p>}
+            </section>;
+          })()}
           <div className="mt-5 rounded-2xl border border-plum/15 bg-plum/5 p-4" data-testid="pdp-price-summary">
             {customization?.enabled ? <>
               <div className="flex items-center justify-between gap-3"><span className="text-xs text-ink-muted">Base Price</span><span className="text-sm font-medium text-ink-muted">{inr(p.price)}</span></div>
               <div className="flex items-end justify-between gap-3 mt-1"><div><p className="text-[10px] uppercase tracking-widest2 text-plum/70">Current Price</p><p className="text-3xl text-plum font-semibold" data-testid="pdp-price">{inr(displayPrice)}</p></div><span className="text-xs text-ink-muted">{isOrderTotalPricing ? `for ${qty.toLocaleString("en-IN")} pcs` : "per piece"}</span></div>
-            </> : <div className="flex items-baseline gap-3"><span className="text-2xl text-plum font-medium" data-testid="pdp-price">{inr(displayPrice)}</span>{selectedTier && <span className="text-ink-muted line-through">{inr(p.price)} / item</span>}{!selectedTier && p.compare_at_price > p.price && <span className="text-ink-muted line-through">{inr(p.compare_at_price)}</span>}<span className="text-xs text-ink-muted">(incl. of taxes)</span></div>}
+            </> : <div className="flex items-baseline gap-3"><span className="text-2xl text-plum font-medium" data-testid="pdp-price">{inr(displayPrice)}</span>{selectedTier && <span className="text-ink-muted line-through">{inr(p.price)} / item</span>}{!selectedTier && Number(selectedVariant?.compare_at_price ?? p.compare_at_price) > Number(selectedVariant?.price ?? p.price) && <span className="text-ink-muted line-through">{inr(selectedVariant?.compare_at_price ?? p.compare_at_price)}</span>}<span className="text-xs text-ink-muted">Taxes calculated at checkout</span></div>}
           </div>
           {customization?.enabled && quantityTiers.length > 0 ? (
             <div className="mt-5 rounded-2xl border border-line bg-white p-4 space-y-3" data-testid="custom-quantity-selector">
@@ -368,8 +417,6 @@ export default function ProductDetail() {
               <div className="mt-3 space-y-2">{artwork.map((a, i) => <div key={`${a.path || a.url}-${i}`} className="flex items-center gap-3 rounded-xl bg-white border border-line px-3 py-2"><FileText size={15} className="text-plum shrink-0" /><span className="text-xs text-ink truncate flex-1">{a.filename}</span><button type="button" onClick={() => setArtwork(prev => prev.filter((_, idx) => idx !== i))} className="text-ink-muted hover:text-err" aria-label="Remove design"><X size={14} /></button></div>)}</div>
             </div>
           )}
-
-          <p className="mt-5 text-ink-secondary leading-relaxed">{p.short_description}</p>
 
           <div className="mt-4">
             {soldOut ? <span className="text-sm text-err font-medium">Out of Stock</span>

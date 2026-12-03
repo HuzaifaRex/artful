@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from "react";
-import { api } from "../lib/api";
+import { api, cachedGet } from "../lib/api";
 import { toast } from "sonner";
 import { getBulkUnitPrice } from "../lib/utils";
 
@@ -38,7 +38,7 @@ export function StoreProvider({ children }) {
 
   useEffect(() => {
     refreshCustomer();
-    api.get("/settings").then(({ data }) => setSettings(data)).catch(() => {});
+    cachedGet("/settings", {}, 60000).then(({ data }) => setSettings(data)).catch(() => {});
   }, [refreshCustomer]);
 
   const loginSuccess = useCallback((token, cust) => {
@@ -57,7 +57,10 @@ export function StoreProvider({ children }) {
 
   const addToCart = useCallback((product, qty = 1, opts = {}) => {
     const isCustom = product?.product_type === "customizable" || product?.customization?.enabled;
-    const available = isCustom ? 999999 : Math.max(0, Number(product?.stock || 0) - Number(product?.reserved || 0));
+    const hasVariants = product?.variants_enabled !== false && Array.isArray(product?.variants) && product.variants.length > 0;
+    const chosenVariant = (product?.variants || []).find(v => v.id === opts.variant_id);
+    const available = isCustom ? 999999 : Math.max(0, chosenVariant ? Number(chosenVariant.stock || 0) - Number(chosenVariant.reserved || 0) : Number(product?.stock || 0) - Number(product?.reserved || 0));
+    if (hasVariants && (!chosenVariant || chosenVariant.available === false)) { toast.error("Please select an available product option"); return; }
     if (available <= 0) { toast.error("This product is out of stock"); return; }
     setCart((prev) => {
       const isCustom = product?.product_type === "customizable" || product?.customization?.enabled;
@@ -78,7 +81,7 @@ export function StoreProvider({ children }) {
       return [...prev, {
         key, product_id: product.id, name: product.name, slug: product.slug,
         product_type: isCustom ? "customizable" : "standard",
-        image: (product.images || [])[0], price: customUnitPrice || getBulkUnitPrice(product, nextQty),
+        image: chosenVariant?.image || (chosenVariant?.images || [])[0] || (product.images || [])[0], price: customUnitPrice || (chosenVariant ? getBulkUnitPrice({ ...product, price: Number(chosenVariant.price ?? product.price) }, nextQty) : getBulkUnitPrice(product, nextQty)),
         custom_total: isCustom && opts.custom_total != null ? Number(opts.custom_total) : null,
         base_price: product.price, bulk_order: product.bulk_order || null,
         pack_quantity: Math.max(1, Number(product.pack_quantity || 1)), quantity_unit: product.quantity_unit || "pieces",
@@ -87,7 +90,9 @@ export function StoreProvider({ children }) {
         wrap_price: Number(product.gift_wrap_price ?? 199),
         material_care: Array.isArray(product.material_care) ? product.material_care : [],
         compare_at_price: product.compare_at_price, qty: nextQty, available,
-        variant_id: opts.variant_id || null, gift_wrap: !!opts.gift_wrap,
+        variant_id: opts.variant_id || null, variant_options: opts.variant_options || chosenVariant?.options || chosenVariant?.attributes || {},
+        variant_label: chosenVariant?.label || chosenVariant?.name || null, variant_sku: chosenVariant?.sku || product.sku || null,
+        gift_wrap: !!opts.gift_wrap,
         personalization: opts.personalization || null,
         bulk_locked: isCustom ? true : !!opts.bulk_locked,
         bulk_tier_quantity: opts.bulk_tier_quantity || null,
@@ -148,7 +153,7 @@ export function StoreProvider({ children }) {
 
   // Keep the API payload referentially stable between renders. Checkout effects depend on it.
   const cartPayload = useMemo(() => cart.map((i) => ({
-    product_id: i.product_id, variant_id: i.variant_id, qty: i.qty,
+    product_id: i.product_id, variant_id: i.variant_id, variant_options: i.variant_options || {}, qty: i.qty,
     gift_wrap: i.gift_wrap, personalization: i.personalization,
     bulk_tier_quantity: i.bulk_tier_quantity || null,
     customization: i.customization || null,

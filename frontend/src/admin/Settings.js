@@ -74,6 +74,16 @@ export function Settings() {
           <Field label="Contact Phone"><input value={s.contact_phone || ""} onChange={(e) => set("contact_phone", e.target.value)} className={inputCls} /></Field>
           <Field label="Free Shipping Threshold ₹"><input type="number" value={s.free_shipping_threshold ?? ""} onChange={(e) => set("free_shipping_threshold", Number(e.target.value))} className={inputCls} data-testid="set-free-ship" /></Field>
         </div>
+        <div className="rounded-xl border border-gray-200 bg-gray-50 p-4 space-y-3">
+          <div><h3 className="font-semibold text-gray-900 text-sm">GST & Tax Configuration</h3><p className="text-xs text-gray-500 mt-1">Set the applicable rate and whether product prices already include GST. Checkout and order snapshots use these settings.</p></div>
+          <div className="grid sm:grid-cols-3 gap-4">
+            <Field label="GST Rate (%)"><input type="number" min="0" max="100" step="0.01" value={s.tax_rate ?? 0} onChange={e => set("tax_rate", Math.max(0, Math.min(100, Number(e.target.value || 0))))} className={inputCls} data-testid="set-tax-rate" /></Field>
+            <Field label="Business State"><select value={s.business_state || "Madhya Pradesh"} onChange={e => set("business_state", e.target.value)} className={inputCls} data-testid="set-business-state">{INDIAN_STATES.map(state => <option key={state} value={state}>{state}</option>)}</select></Field>
+            <Field label="Other Tax / Cess Rate (%)"><input type="number" min="0" max="100" step="0.01" value={s.other_tax_rate ?? 0} onChange={e => set("other_tax_rate", Math.max(0, Math.min(100, Number(e.target.value || 0))))} className={inputCls} data-testid="set-other-tax-rate" /></Field>
+            <Field label="Other Tax / Cess Label"><input value={s.other_tax_label || "Other tax / cess"} onChange={e => set("other_tax_label", e.target.value)} className={inputCls} data-testid="set-other-tax-label" /></Field>
+            <div className="space-y-3 pt-6"><label className="flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" checked={s.tax_inclusive !== false} onChange={e => set("tax_inclusive", e.target.checked)} className="accent-plum" data-testid="set-tax-inclusive"/> Product prices include GST</label><label className="flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" checked={!!s.tax_shipping} onChange={e => set("tax_shipping", e.target.checked)} className="accent-plum" data-testid="set-tax-shipping"/> Apply GST to shipping</label></div>
+          </div>
+        </div>
         <Field label="Announcement Text"><input value={s.announcement_text || ""} onChange={(e) => set("announcement_text", e.target.value)} className={inputCls} data-testid="set-announcement" /></Field>
         <div className="flex gap-6">
           <label className="flex items-center gap-2 text-sm text-gray-600"><input type="checkbox" checked={!!s.announcement_enabled} onChange={(e) => set("announcement_enabled", e.target.checked)} className="accent-plum" /> Show announcement bar</label>

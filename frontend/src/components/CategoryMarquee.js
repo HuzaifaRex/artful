@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../lib/api";
+import { cachedGet } from "../lib/api";
 import { getIcon } from "../lib/icons";
 
 // Auto-running, clickable category marquee shown right after the hero.
 export default function CategoryMarquee() {
   const [cats, setCats] = useState([]);
-  useEffect(() => { api.get("/categories").then(({ data }) => setCats(data.items || [])).catch(() => {}); }, []);
+  useEffect(() => { cachedGet("/categories").then(({ data }) => setCats(data.items || [])).catch(() => {}); }, []);
   if (!cats.length) return null;
 
   const row = [...cats, ...cats]; // duplicate for seamless loop

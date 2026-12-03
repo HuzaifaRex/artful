@@ -94,11 +94,20 @@ def put_object(path: str, data: bytes, content_type: str) -> dict:
     return upload_media(path, data, content_type, resource_type="image")
 
 
-def get_object(path: str):
-    """Fetch an uploaded image from Cloudinary.
+def get_public_url(path: str, resource_type: str = "image") -> str:
+    """Return a Cloudinary delivery URL so image bytes never pass through Render."""
+    _require_config()
+    public_id = _public_id(path)
+    if resource_type == "video":
+        return cloudinary.utils.cloudinary_url(public_id, resource_type="video", secure=True, sign_url=False)[0]
+    return CloudinaryImage(public_id).build_url(
+        secure=True,
+        transformation=[{"quality": "auto:good", "fetch_format": "auto", "flags": "progressive"}],
+    )
 
-    This keeps the existing /api/uploads/... endpoint working.
-    """
+
+def get_object(path: str):
+    """Legacy fetch helper retained for non-HTTP internal callers."""
     _require_config()
 
     public_id = _public_id(path)

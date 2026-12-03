@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 import { SlidersHorizontal, X, ChevronDown } from "lucide-react";
-import { api } from "../lib/api";
+import { api, cachedGet } from "../lib/api";
 import ProductCard from "./ProductCard";
 import { ProductSkeleton } from "./Loader";
 import { inr } from "../lib/utils";
@@ -31,7 +31,7 @@ export default function Catalog({ fixed = {}, title, subtitle }) {
   const priceBand = params.get("price") || "";
   const onSale = params.get("on_sale") === "1";
 
-  useEffect(() => { api.get("/categories").then(({ data }) => setCats(data.items)).catch(() => {}); api.get("/filters").then(({ data }) => setDynamicFilters(data.items || [])).catch(() => setDynamicFilters([])); }, []);
+  useEffect(() => { cachedGet("/categories").then(({ data }) => setCats(data.items)).catch(() => {}); cachedGet("/filters").then(({ data }) => setDynamicFilters(data.items || [])).catch(() => setDynamicFilters([])); }, []);
   const selectedDynamic = params.getAll("filter");
   const toggleDynamic = (definition, value) => {
     const token = `${definition.id}:${value}`;
@@ -186,6 +186,10 @@ export default function Catalog({ fixed = {}, title, subtitle }) {
         </div>
       </div>
       <div className="container-artful py-10">
+        {!fixed.category && <nav aria-label="Shop categories" className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-4 mb-5 border-b border-line" data-testid="shop-category-nav">
+          <button type="button" onClick={() => update("category", "")} aria-current={!category ? "page" : undefined} className={`shrink-0 rounded-full px-4 py-2 text-xs font-semibold transition-colors ${!category ? "bg-plum text-white" : "border border-line text-ink-secondary hover:border-plum hover:text-plum"}`} data-testid="shop-all-products">All Products</button>
+          {cats.map(c => <button key={c.slug} type="button" onClick={() => update("category", c.slug)} aria-current={category === c.slug ? "page" : undefined} className={`shrink-0 rounded-full px-4 py-2 text-xs font-semibold capitalize transition-colors ${category === c.slug ? "bg-plum text-white" : "border border-line text-ink-secondary hover:border-plum hover:text-plum"}`} data-testid={`shop-category-${c.slug}`}>{c.name}</button>)}
+        </nav>}
         <div className="flex items-center justify-between mb-8 pb-4 border-b border-line">
           <div className="flex items-center gap-4">
             <button onClick={() => setShowFilters(true)} className="lg:hidden flex items-center gap-2 text-sm text-plum" data-testid="filter-toggle"><SlidersHorizontal size={16} /> Filters {activeCount > 0 && `(${activeCount})`}</button>

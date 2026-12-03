@@ -6,9 +6,32 @@ import { toast } from "sonner";
 const BACKEND = process.env.REACT_APP_BACKEND_URL;
 const abs = (u) => (u && u.startsWith("/") ? `${BACKEND}${u}` : u);
 
+async function optimizeImageFile(file) {
+  if (!file?.type?.startsWith("image/") || /gif|svg|heic/i.test(file.type) || file.size < 280 * 1024) return file;
+  try {
+    const sourceUrl = URL.createObjectURL(file);
+    const image = new Image();
+    await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = sourceUrl; });
+    const maxEdge = 2200;
+    const ratio = Math.min(1, maxEdge / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) { URL.revokeObjectURL(sourceUrl); return file; }
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    URL.revokeObjectURL(sourceUrl);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/webp", 0.84));
+    if (!blob || blob.size >= file.size) return file;
+    const ext = blob.type === "image/webp" ? "webp" : blob.type === "image/png" ? "png" : "jpg";
+    return new File([blob], `${file.name.replace(/\.[^.]+$/, "")}.${ext}`, { type: blob.type || "image/webp", lastModified: Date.now() });
+  } catch (_) { return file; }
+}
+
 async function uploadFile(file) {
+  const optimized = await optimizeImageFile(file);
   const fd = new FormData();
-  fd.append("file", file);
+  fd.append("file", optimized);
   const { data } = await adminApi.post("/upload", fd, { headers: { "Content-Type": "multipart/form-data" } });
   return abs(data.url);
 }

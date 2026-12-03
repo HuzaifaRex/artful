@@ -17,6 +17,51 @@ router = APIRouter()
 PHONE_RE = re.compile(r"^\+?[1-9]\d{7,14}$")
 
 
+async def _refresh_shop_stock_status(product_id):
+    prod = await db.products.find_one({"id": product_id}, {"stock":1,"reserved":1,"status":1,"variants":1,"variants_enabled":1,"_id":0})
+    if not prod or prod.get("status") not in ("Active", "Out of Stock"):
+        return
+    if prod.get("variants_enabled") and prod.get("variants"):
+        has_stock = any(v.get("available") is not False and int(v.get("stock",0) or 0)-int(v.get("reserved",0) or 0)>0 for v in prod["variants"])
+    else:
+        has_stock = int(prod.get("stock",0) or 0)-int(prod.get("reserved",0) or 0)>0
+    status = "Active" if has_stock else "Out of Stock"
+    if status != prod.get("status"):
+        await db.products.update_one({"id": product_id}, {"$set": {"status": status}})
+
+
+async def _adjust_line_reservation(line: dict, delta: int):
+    """Adjust reserved stock at the selected variant level, falling back to legacy product stock."""
+    pid = line.get("product_id")
+    vid = line.get("variant_id")
+    qty = int(line.get("qty") or 0)
+    if not pid or not qty or not delta:
+        return
+    if vid:
+        await db.products.update_one({"id": pid, "variants.id": vid}, {"$inc": {"variants.$.reserved": qty * delta}})
+    else:
+        await db.products.update_one({"id": pid}, {"$inc": {"reserved": qty * delta}})
+    await _refresh_shop_stock_status(pid)
+
+
+async def _reserve_line_inventory(line: dict) -> bool:
+    """Atomically reserve the requested quantity only while available stock still covers it."""
+    pid, vid, qty = line.get("product_id"), line.get("variant_id"), int(line.get("qty") or 0)
+    if not pid or qty < 1:
+        return False
+    if vid:
+        query = {"id": pid, "variants.id": vid, "$expr": {"$gt": [{"$size": {"$filter": {
+            "input": {"$ifNull": ["$variants", []]}, "as": "v",
+            "cond": {"$and": [{"$eq": ["$$v.id", vid]}, {"$ne": ["$$v.available", False]},
+                {"$gte": [{"$subtract": ["$$v.stock", {"$ifNull": ["$$v.reserved", 0]}]}, qty]}]}
+        }}}, 0]}}
+        result = await db.products.update_one(query, {"$inc": {"variants.$.reserved": qty}})
+    else:
+        query = {"id": pid, "$expr": {"$gte": [{"$subtract": ["$stock", {"$ifNull": ["$reserved", 0]}]}, qty]}}
+        result = await db.products.update_one(query, {"$inc": {"reserved": qty}})
+    return result.modified_count == 1
+
+
 # ---------------- WHATSAPP CLOUD API WEBHOOK ----------------
 @router.get("/whatsapp/webhook")
 async def verify_whatsapp_webhook(
@@ -348,27 +393,25 @@ async def create_order(payload: dict, cust: dict = Depends(get_current_customer)
     order_number = await _order_number()
     order_id = str(uuid.uuid4())
 
-    # Reserve inventory only after all cart validation has passed.
+    # Reserve inventory only after all cart validation has passed. Each update is atomic;
+    # if any later line fails, release earlier reservations before returning an error.
+    reserved_lines = []
     for line in totals["items"]:
         if line.get("product_type") == "customizable":
             continue
-        await db.products.update_one(
-            {"id": line["product_id"]},
-            {"$inc": {"reserved": line["qty"]}},
-        )
-        prod = await db.products.find_one({"id": line["product_id"]}, {"stock":1,"reserved":1,"status":1,"_id":0})
-        if prod and prod.get("status") == "Active" and int(prod.get("stock",0) or 0) - int(prod.get("reserved",0) or 0) <= 0:
+        if not await _reserve_line_inventory(line):
+            for reserved_line in reserved_lines:
+                await _adjust_line_reservation(reserved_line, -1)
+            raise HTTPException(409, f"Stock for {line.get('name') or 'a selected item'} changed while placing your order. Please review your cart.")
+        reserved_lines.append(line)
+        await _refresh_shop_stock_status(line["product_id"])
+        prod = await db.products.find_one({"id": line["product_id"]}, {"stock":1,"reserved":1,"status":1,"variants":1,"variants_enabled":1,"_id":0})
+        if prod and prod.get("variants_enabled") and prod.get("variants"):
+            has_available = any(v.get("available") is not False and int(v.get("stock",0) or 0)-int(v.get("reserved",0) or 0)>0 for v in prod["variants"])
+            if not has_available and prod.get("status") == "Active":
+                await db.products.update_one({"id": line["product_id"]}, {"$set": {"status": "Out of Stock"}})
+        elif prod and prod.get("status") == "Active" and int(prod.get("stock",0) or 0) - int(prod.get("reserved",0) or 0) <= 0:
             await db.products.update_one({"id": line["product_id"]}, {"$set": {"status": "Out of Stock"}})
-            try:
-                product = await db.products.find_one({"id": line["product_id"]}, {"_id": 0, "name": 1}) or {}
-                event_key = f"out-of-stock:{line['product_id']}:order:{order_number}"
-                await db.notifications.update_one({"event_key": event_key}, {"$setOnInsert": {
-                    "id": str(uuid.uuid4()), "event_key": event_key, "type": "inventory_out_of_stock",
-                    "title": "Product out of stock", "description": f"{product.get('name') or line.get('name') or 'A product'} is now out of stock.",
-                    "product_id": line["product_id"], "link": "/admin/products", "read": False, "at": now_iso()
-                }}, upsert=True)
-            except Exception as exc:
-                print(f"[notifications] out-of-stock event failed: {exc}")
 
     try:
         if method == "cod":
@@ -390,10 +433,7 @@ async def create_order(payload: dict, cust: dict = Depends(get_current_customer)
         for line in totals["items"]:
             if line.get("product_type") == "customizable":
                 continue
-            await db.products.update_one(
-                {"id": line["product_id"]},
-                {"$inc": {"reserved": -line["qty"]}},
-            )
+            await _adjust_line_reservation(line, -1)
         print(f"[razorpay] create order failed for {order_number}: {exc}")
         raise HTTPException(502, "Payment gateway could not create the order. Please try again.")
 
@@ -410,7 +450,13 @@ async def create_order(payload: dict, cust: dict = Depends(get_current_customer)
             "discount": totals["discount"], "coupon_code": totals["coupon_code"],
             "shipping": totals["shipping"], "shipping_charge": totals.get("shipping_charge", totals["shipping"]),
             "shipping_strategy": totals.get("shipping_strategy"),
-            "tax": totals["tax"], "cod_fee": totals.get("cod_fee", 0),
+            "tax": totals["tax"], "tax_rate": totals.get("tax_rate", 0),
+            "taxable_amount": totals.get("taxable_amount", 0),
+            "tax_inclusive": totals.get("tax_inclusive", True), "tax_note": totals.get("tax_note"),
+            "other_tax": totals.get("other_tax", 0), "other_tax_rate": totals.get("other_tax_rate", 0), "other_tax_label": totals.get("other_tax_label"),
+            "product_discount": totals.get("product_discount", 0), "shipping_discount": totals.get("shipping_discount", 0),
+            "cgst": totals.get("cgst", 0), "sgst": totals.get("sgst", 0), "igst": totals.get("igst", 0),
+            "cod_fee": totals.get("cod_fee", 0),
             "savings": totals["savings"], "total": totals["total"],
             "currency_symbol": totals["currency_symbol"],
         },
@@ -421,6 +467,8 @@ async def create_order(payload: dict, cust: dict = Depends(get_current_customer)
             "razorpay_order_id": pay.get("razorpay_order_id"),
             "payment_id": None,
             "razorpay_payment_id": None,
+            "amount_paid": 0,
+            "amount_due": totals["total"] if method == "cod" else totals["total"],
             "dev_mode": pay.get("dev_mode", False),
         },
         "status": "Pending",
@@ -434,10 +482,7 @@ async def create_order(payload: dict, cust: dict = Depends(get_current_customer)
         for line in totals["items"]:
             if line.get("product_type") == "customizable":
                 continue
-            await db.products.update_one(
-                {"id": line["product_id"]},
-                {"$inc": {"reserved": -line["qty"]}},
-            )
+            await _adjust_line_reservation(line, -1)
         raise HTTPException(500, "Could not save your order. Please try again.")
 
     resp = {
@@ -470,6 +515,8 @@ async def _finalize_paid_order(order, payment_id=None, method="razorpay"):
             "payment.payment_id": payment_id,
             "payment.razorpay_payment_id": payment_id if method != "cod" else None,
             "payment.method": method,
+            "payment.amount_paid": float(order.get("pricing", {}).get("total", 0)) if method != "cod" else 0,
+            "payment.amount_due": 0 if method != "cod" else float(order.get("pricing", {}).get("total", 0)),
             "status": "Confirmed", "updated_at": now_iso(),
         }, "$push": {"status_history": {
             "status": "Confirmed", "at": now_iso(),
@@ -482,7 +529,7 @@ async def _finalize_paid_order(order, payment_id=None, method="razorpay"):
         await db.products.update_one({"id": line["product_id"]}, {"$inc": {"sales_count": line["qty"]}})
 
         await db.inventory_transactions.insert_one({
-            "id": str(uuid.uuid4()), "product_id": line["product_id"], "change": 0,
+            "id": str(uuid.uuid4()), "product_id": line["product_id"], "variant_id": line.get("variant_id"), "change": 0,
             "reserved_change": 0, "reason": f"Order {order['order_number']} confirmed; stock remains reserved",
             "at": now_iso(), "source": "order_confirmed", "order_number": order["order_number"],
         })
@@ -515,9 +562,7 @@ async def _mark_payment_failed(order, reason="Payment failed."):
     for line in order.get("items", []):
         if line.get("product_type") == "customizable":
             continue
-        await db.products.update_one(
-            {"id": line["product_id"]}, {"$inc": {"reserved": -line["qty"]}}
-        )
+        await _adjust_line_reservation(line, -1)
     return True
 
 
@@ -574,6 +619,8 @@ async def _finalize_paid_order(order, payment_id=None, method="razorpay"):
             "payment.payment_id": payment_id,
             "payment.razorpay_payment_id": payment_id if method != "cod" else None,
             "payment.method": method,
+            "payment.amount_paid": float(order.get("pricing", {}).get("total", 0)) if method != "cod" else 0,
+            "payment.amount_due": 0 if method != "cod" else float(order.get("pricing", {}).get("total", 0)),
             "status": "Confirmed", "updated_at": now_iso(),
         }, "$push": {"status_history": {
             "status": "Confirmed", "at": now_iso(),
@@ -586,7 +633,7 @@ async def _finalize_paid_order(order, payment_id=None, method="razorpay"):
         await db.products.update_one({"id": line["product_id"]}, {"$inc": {"sales_count": line["qty"]}})
 
         await db.inventory_transactions.insert_one({
-            "id": str(uuid.uuid4()), "product_id": line["product_id"], "change": 0,
+            "id": str(uuid.uuid4()), "product_id": line["product_id"], "variant_id": line.get("variant_id"), "change": 0,
             "reserved_change": 0, "reason": f"Order {order['order_number']} confirmed; stock remains reserved",
             "at": now_iso(), "source": "order_confirmed", "order_number": order["order_number"],
         })
@@ -619,9 +666,7 @@ async def _mark_payment_failed(order, reason="Payment failed."):
     for line in order.get("items", []):
         if line.get("product_type") == "customizable":
             continue
-        await db.products.update_one(
-            {"id": line["product_id"]}, {"$inc": {"reserved": -line["qty"]}}
-        )
+        await _adjust_line_reservation(line, -1)
     return True
 
 
@@ -948,11 +993,10 @@ async def cancel_order(order_number: str, payload: dict, cust: dict = Depends(ge
     if o["status"] in ("Shipped", "Out for Delivery", "Delivered", "Cancelled", "Returned", "Refunded"):
         raise HTTPException(400, f"This order cannot be cancelled once it is {o['status'].lower()}.")
     for l in o["items"]:
-        await db.products.update_one({"id": l["product_id"]}, {"$inc": {"reserved": -l["qty"]}})
-        prod = await db.products.find_one({"id": l["product_id"]}, {"stock":1,"reserved":1,"status":1,"_id":0})
-        if prod and prod.get("status") == "Out of Stock" and int(prod.get("stock",0) or 0) - int(prod.get("reserved",0) or 0) > 0:
-            await db.products.update_one({"id": l["product_id"]}, {"$set": {"status": "Active"}})
-        await db.inventory_transactions.insert_one({"id":str(uuid.uuid4()),"product_id":l["product_id"],"change":0,"reason":f"Order {o['order_number']} cancelled; reservation released","at":now_iso(),"source":"order_cancel","order_number":o["order_number"]})
+        if l.get("product_type") == "customizable":
+            continue
+        await _adjust_line_reservation(l, -1)
+        await db.inventory_transactions.insert_one({"id":str(uuid.uuid4()),"product_id":l["product_id"],"variant_id":l.get("variant_id"),"change":0,"reserved_change":-int(l.get("qty") or 0),"reason":f"Order {o['order_number']} cancelled; reservation released","at":now_iso(),"source":"order_cancel","order_number":o["order_number"]})
     await db.orders.update_one({"id": o["id"]}, {"$set": {"status": "Cancelled", "updated_at": now_iso()},
         "$push": {"status_history": {"status": "Cancelled", "at": now_iso(),
                   "note": payload.get("reason") or "Cancelled by customer."}}})

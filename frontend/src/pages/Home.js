@@ -2,13 +2,20 @@ import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, ChevronLeft, ChevronRight, ArrowUpRight } from "lucide-react";
 import useEmblaCarousel from "embla-carousel-react";
-import { api } from "../lib/api";
+import { api, cachedGet } from "../lib/api";
 import ProductCard from "../components/ProductCard";
 import { ProductSkeleton } from "../components/Loader";
 import { getIcon } from "../lib/icons";
 import CategoryMarquee from "../components/CategoryMarquee";
 import { sanitizeHtml } from "../lib/sanitizeHtml";
-import { imageUrl } from "../lib/utils";
+
+const REMOVED_HOME_COPY = /Handcrafted,\s*Thoughtful Packaging,\s*Made Personal,\s*Made to Last/gi;
+function cleanHomepageCopy(value) {
+  if (typeof value === "string") return value.replace(REMOVED_HOME_COPY, "").trim();
+  if (Array.isArray(value)) return value.map(cleanHomepageCopy).filter(v => v !== "");
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k,v]) => [k, cleanHomepageCopy(v)]));
+  return value;
+}
 
 /* ---------------- MEDIA-ONLY HERO CAROUSEL (admin controlled) ---------------- */
 function safeDestination(value) {
@@ -21,13 +28,13 @@ function safeDestination(value) {
 
 function MobileCategoryCircles() {
   const [cats, setCats] = useState([]);
-  useEffect(() => { api.get("/categories").then(({ data }) => setCats(data.items || [])).catch(() => setCats([])); }, []);
+  useEffect(() => { cachedGet("/categories").then(({ data }) => setCats(data.items || [])).catch(() => setCats([])); }, []);
   if (!cats.length) return null;
   return (
     <section className="artful-mobile-categories px-3 " aria-label="Shop by category" data-testid="mobile-category-circles">
       <div className="artful-mobile-category-track hide-scrollbar">
         {cats.map((c) => <Link key={c.slug} to={`/categories/${c.slug}`} className="artful-mobile-category" data-testid={`mobile-category-${c.slug}`}>
-          <div className="artful-mobile-category-image">{c.image ? <img src={imageUrl(c.image, 320)} alt={c.name} loading="lazy" decoding="async" /> : <span className="flex w-full h-full items-center justify-center text-plum text-lg">{String(c.name || "?").slice(0,1)}</span>}</div>
+          <div className="artful-mobile-category-image">{c.image ? <img src={c.image} alt={c.name} loading="lazy" decoding="async" /> : <span className="flex w-full h-full items-center justify-center text-plum text-lg">{String(c.name || "?").slice(0,1)}</span>}</div>
           <div className="artful-mobile-category-name text-ink-secondary">{c.name}</div>
         </Link>)}
       </div>
@@ -62,8 +69,8 @@ function HeroCarousel({ section, banners = [] }) {
           <div className="flex">
             {slides.map((slide, idx) => {
               const media = slide.mediaType === "video"
-                ? <video src={slide.media} muted autoPlay loop playsInline preload="none" className="artful-hero-media" data-testid={`hero-video-${idx}`} />
-                : <img src={imageUrl(slide.media, 1400)} alt="ARTFUL home banner" loading={idx === 0 ? "eager" : "lazy"} decoding="async" className="artful-hero-media" data-testid={`hero-image-${idx}`} />;
+                ? <video src={slide.media} muted autoPlay={selected === idx} loop playsInline preload={selected === idx ? "metadata" : "none"} className="artful-hero-media" data-testid={`hero-video-${idx}`} />
+                : <img src={slide.media} alt="ARTFUL home banner" loading={idx === 0 ? "eager" : "lazy"} className="artful-hero-media" data-testid={`hero-image-${idx}`} />;
               return <div key={slide.id || idx} className="min-w-0 flex-0-0-70 mx-auto px-1 md:px-3">
                 {slide.destination ? <a href={slide.destination} className="block" aria-label="Open banner destination">{media}</a> : media}
               </div>;
@@ -101,7 +108,7 @@ function ProductRail({ heading, subheading, collectionSlug }) {
 
 function CategoriesSection({ s }) {
   const [cats, setCats] = useState([]);
-  useEffect(() => { api.get("/categories").then(({ data }) => setCats(data.items || [])).catch(() => {}); }, []);
+  useEffect(() => { cachedGet("/categories").then(({ data }) => setCats(data.items || [])).catch(() => {}); }, []);
 
   return (
     <section className="container-artful py-16 lg:py-20 disp" data-testid="featured-categories-section">
@@ -128,16 +135,16 @@ function CategoriesSection({ s }) {
             <Link
               key={c.slug}
               to={`/categories/${c.slug}`}
-              className="group overflow-hidden rounded-3xl border border-line bg-white shadow-[0_8px_28px_rgba(55,28,40,0.07)] hover:-translate-y-1 hover:shadow-[0_16px_40px_rgba(55,28,40,0.12)] transition-all duration-500 animate-fadeUp"
+              className="artful-home-category group flex flex-col items-center text-center overflow-hidden rounded-2xl bg-transparent hover:-translate-y-1 transition-all duration-300 animate-fadeUp"
               style={{ animationDelay: `${(i % 4) * 60}ms` }}
               data-testid={`category-${c.slug}`}
             >
-              <div className="relative aspect-[4/4.7] overflow-hidden bg-surface">
+              <div className="artful-home-category-image relative aspect-square overflow-hidden bg-surface rounded-full">
                 <img
-                  src={imageUrl(c.image, 520)}
+                  src={c.image}
                   alt={c.name}
                   loading="lazy" decoding="async"
-                  className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.04]"
+                  className="w-full h-full object-contain transition-transform duration-700 ease-out group-hover:scale-[1.04]"
                 />
                 <div className="absolute inset-x-3 top-3 flex items-center justify-between">
                   <div className="w-9 h-9 rounded-full bg-white/90 backdrop-blur-sm border border-white/70 text-plum flex items-center justify-center shadow-sm">
@@ -149,14 +156,12 @@ function CategoriesSection({ s }) {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2 px-3 py-3.5 sm:px-5 sm:py-5">
+              <div className="flex items-center justify-center gap-2 px-2 py-3">
                 <div className="min-w-0">
                   <h3 className="artful-category-name text-[0.92rem] sm:text-[1.25rem] text-plum-wine leading-tight truncate">{c.name}</h3>
-                  <p className="mt-1 text-[11px] sm:text-xs uppercase tracking-[0.12em] text-ink-muted">{c.product_count} pieces</p>
+                  
                 </div>
-                <span className="shrink-0 text-ink-muted group-hover:text-plum transition-colors duration-300" aria-hidden="true">
-                  <ArrowRight size={15} strokeWidth={1.6} />
-                </span>
+                
               </div>
             </Link>
           );
@@ -194,7 +199,7 @@ function BannerSection({ s }) {
   if (!src) return null;
   const media = mediaType === "video"
     ? <video src={src} muted autoPlay loop playsInline preload="none" className="artful-hero-media" />
-    : <img src={imageUrl(src, 1400)} alt="ARTFUL featured banner" loading="lazy" className="artful-hero-media" />;
+    : <img src={src} alt="ARTFUL featured banner" loading="lazy" decoding="async" className="artful-hero-media" />;
   return <section className="container-artful py-5 lg:py-8" data-testid="featured-collection-banner"><div className="artful-hero-media-wrap rounded-[15px] overflow-hidden">{href ? <a href={href} className="block">{media}</a> : media}</div></section>;
 }
 
@@ -202,7 +207,7 @@ function StorySection({ s }) {
   return (
     <section className="container-artful py-16 lg:py-24" data-testid="brand-story-vignette">
       <div className="grid lg:grid-cols-2 gap-12 lg:gap-20 items-center">
-        <div className="relative aspect-[4/3] overflow-hidden hover-zoom"><img src={imageUrl(s.image, 1000)} alt="story" loading="lazy" decoding="async" className="w-full h-full object-cover" /></div>
+        <div className="relative aspect-[4/3] overflow-hidden hover-zoom"><img src={s.image} alt="story" className="w-full h-full object-cover" /></div>
         <div>
           <p className="label-caption mb-5">Our Story</p>
           <h2 className="section-title mb-6">{s.heading}</h2>
@@ -272,14 +277,15 @@ export default function Home() {
   useEffect(() => { api.get("/cms/homepage").then(({ data }) => setData(data)).catch(() => setData({ sections: [] })); }, []);
   if (!data) return <div className="min-h-screen" />;
 
-  const heroSection = data.sections.find((s) => s.type === "hero");
+  const sections = (data.sections || []).map(cleanHomepageCopy).filter(s => [s.heading, s.title, s.subheading, s.description].filter(Boolean).join(" ").trim().length > 0 || s.type === "hero");
+  const heroSection = sections.find((s) => s.type === "hero");
 
   return (
     <div>
       <MobileCategoryCircles />
       {heroSection && <HeroCarousel section={heroSection} banners={data.banners || []} />}
       <CategoryMarquee />
-      {data.sections.map((s) => {
+      {sections.map((s) => {
         switch (s.type) {
           case "hero": return null; // rendered above, marquee follows
           case "categories": return <CategoriesSection key={s.id} s={s} />;

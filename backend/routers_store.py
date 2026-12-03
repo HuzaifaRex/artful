@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, Query, Request, Depends
-from fastapi.responses import RedirectResponse
+from fastapi.responses import Response, RedirectResponse
 from typing import Optional, List
 from db import db, clean
 from search_engine import SearchEngine, normalize
@@ -10,18 +10,14 @@ router = APIRouter()
 
 
 @router.get("/uploads/{path:path}")
-async def serve_upload(path: str, w: int = Query(1000, ge=100, le=1600)):
-    """Redirect legacy upload URLs to Cloudinary so media bytes bypass Render."""
+async def serve_upload(path: str):
+    """Redirect to Cloudinary CDN; never proxy image bytes through the Render service."""
     import storage
-    from cloudinary import CloudinaryImage
     try:
-        storage._require_config()
-        public_id = storage._public_id(path)
-        # Browser fetches the image directly from Cloudinary, not this Render service.
-        url = CloudinaryImage(public_id).build_url(secure=True, transformation=[{"width": w, "crop": "limit", "quality": "auto", "fetch_format": "auto"}])
+        url = storage.get_public_url(path)
     except Exception:
         raise HTTPException(404, "Image not found.")
-    return RedirectResponse(url=url, status_code=302, headers={"Cache-Control": "public, max-age=86400"})
+    return RedirectResponse(url=url, status_code=302, headers={"Cache-Control": "public, max-age=86400, s-maxage=604800"})
 
 
 @router.get("/cms/active-campaign")
@@ -43,6 +39,9 @@ def public_product(p):
         return None
     p = clean(p)
     p.pop("cost_price", None)
+    for variant in p.get("variants", []) or []:
+        if isinstance(variant, dict):
+            variant.pop("cost_price", None)
     return p
 
 
@@ -181,9 +180,16 @@ async def public_product_filters():
 @router.get("/categories")
 async def categories():
     cur = db.categories.find({"status": "Active"}, {"_id": 0}).sort("order", 1)
+    counts = {}
+    async for row in db.products.aggregate([
+        {"$match": {"status": "Active"}},
+        {"$group": {"_id": "$category_slug", "count": {"$sum": 1}}},
+    ]):
+        if row.get("_id"):
+            counts[row["_id"]] = int(row.get("count", 0))
     out = []
     async for c in cur:
-        c["product_count"] = await db.products.count_documents({"category_slug": c["slug"], "status": "Active"})
+        c["product_count"] = counts.get(c["slug"], 0)
         out.append(c)
     return {"items": out}
 

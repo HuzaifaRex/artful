@@ -40,11 +40,23 @@ async def build_line_items(items):
         available = prod.get("stock", 0) - prod.get("reserved", 0)
         variant = None
         base_price = int(prod.get("price") or 0)
+        variants_active = prod.get("variants_enabled", bool(prod.get("variants")))
+        if variants_active and prod.get("variants") and not it.get("variant_id"):
+            errors.append({"product_id": prod["id"], "name": prod.get("name"), "error": "Please select a product option before checkout."})
+            continue
+        if it.get("variant_id") and not variants_active:
+            errors.append({"product_id": prod["id"], "variant_id": it.get("variant_id"), "name": prod.get("name"), "error": "This product option is no longer active. Please select again."})
+            continue
         if it.get("variant_id"):
             variant = next((v for v in prod.get("variants", []) if v.get("id") == it["variant_id"]), None)
-            if variant:
-                base_price = int(variant.get("price", base_price))
-                available = variant.get("stock", available)
+            if not variant:
+                errors.append({"product_id": prod["id"], "variant_id": it.get("variant_id"), "name": prod.get("name"), "error": "Selected product option is no longer available. Please choose again."})
+                continue
+            if variant.get("available") is False:
+                errors.append({"product_id": prod["id"], "variant_id": variant.get("id"), "name": prod.get("name"), "error": "Selected product option is unavailable."})
+                continue
+            base_price = int(variant.get("price", base_price))
+            available = max(0, int(variant.get("stock", available) or 0) - int(variant.get("reserved", 0) or 0))
         available = max(0, int(available or 0))
         # Custom print products are produced to order; stock is treated as capacity only when > 0.
         custom_cfg = prod.get("customization") or {}
@@ -292,9 +304,10 @@ async def build_line_items(items):
             product_shipping_charge = None if prod.get("shipping_charge") is None or prod.get("shipping_charge") == "" else max(0, int(round(float(prod.get("shipping_charge")))))
         except (TypeError, ValueError):
             product_shipping_charge = None
+        compare_price = max(int(base_price), int((variant or {}).get("compare_at_price") or prod.get("compare_at_price") or prod.get("mrp") or base_price))
         lines.append({
             "product_id": prod["id"], "name": prod["name"], "slug": prod["slug"],
-            "image": (prod.get("images") or [None])[0], "sku": prod.get("sku"),
+            "image": ((variant or {}).get("image") or (((variant or {}).get("images") or [None])[0]) or (prod.get("images") or [None])[0]), "sku": (variant or {}).get("sku") or prod.get("sku"),
             "pack_quantity": pack_quantity, "quantity_unit": quantity_unit,
             "total_pieces": qty * pack_quantity if quantity_unit.lower() in ("piece", "pieces", "unit", "units") else None,
             "cod_available": prod.get("cod_available", True),
@@ -306,7 +319,14 @@ async def build_line_items(items):
             "gift_wrap_total": gift_wrap_total,
             "material_care": prod.get("material_care") or [],
             "category_slug": prod.get("category_slug"),
-            "variant_id": it.get("variant_id"), "variant_label": (variant or {}).get("label") if variant else None,
+            "variant_id": it.get("variant_id"), "variant_label": (variant or {}).get("label") or (variant or {}).get("name") if variant else None,
+            "variant_options": dict((variant or {}).get("options") or (variant or {}).get("attributes") or {}),
+            "variant_sku": (variant or {}).get("sku") or prod.get("sku"),
+            "variant_snapshot": ({"id": variant.get("id"), "label": variant.get("label") or variant.get("name"),
+                                  "options": dict(variant.get("options") or variant.get("attributes") or {}),
+                                  "sku": variant.get("sku") or prod.get("sku"), "price": int(base_price),
+                                  "image": variant.get("image") or ((variant.get("images") or [None])[0])}
+                                 if variant else None),
             "product_type": "customizable" if is_custom else "standard",
             "price": price, "base_price": base_price, "custom_total": int(custom_order_total) if custom_order_total is not None else None, "cost_price": unit_cost, "qty": qty, "requested_qty": qty,
             "customization": custom_detail,
@@ -325,8 +345,16 @@ async def build_line_items(items):
             # Merchandise subtotal excludes gift wrapping; wrap is a separate order-summary line.
             "line_total": int(custom_order_total) if custom_order_total is not None else price * qty,
             "total_with_gift_wrap": (int(custom_order_total) if custom_order_total is not None else price * qty) + gift_wrap_total,
-            "regular_line_total": (int(base_price) if custom_order_total is not None else (int(prod.get("compare_at_price")) if (prod.get("compare_at_price") or 0) > base_price else int(base_price)) * qty),
-            "compare_at_price": prod.get("compare_at_price"),
+            "regular_line_total": (int(base_price) if custom_order_total is not None else compare_price * qty),
+            "compare_at_price": compare_price,
+            "order_item_snapshot": {"product_id": prod.get("id"), "name": prod.get("name"), "slug": prod.get("slug"),
+                "image": ((variant or {}).get("image") or (((variant or {}).get("images") or [None])[0]) or (prod.get("images") or [None])[0]),
+                "sku": (variant or {}).get("sku") or prod.get("sku"), "variant_id": it.get("variant_id"),
+                "variant_options": dict((variant or {}).get("options") or (variant or {}).get("attributes") or {}),
+                "unit_price": int(price), "compare_at_price": compare_price,
+                "product_discount": max(0, int(compare_price - price) * qty),
+                "quantity": qty, "line_total": int(custom_order_total) if custom_order_total is not None else price * qty,
+                "captured_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()},
         })
     return lines, errors
 
@@ -423,15 +451,26 @@ async def compute_totals(items, coupon_code=None, customer=None, state=None):
     shipping_charge = max(shipping_candidates, default=max(0, int(shipping_charge or 0)))
     gift_wrapping = sum(int(line.get("gift_wrap_total") or 0) for line in lines)
     shipping = 0 if (subtotal - discount) >= threshold or free_shipping or subtotal == 0 else shipping_charge
-    tax_rate = settings.get("tax_rate", 0)
-    taxable = max(0, subtotal + gift_wrapping - discount)
-    tax = 0 if settings.get("tax_inclusive", True) else round(taxable * tax_rate / 100)
+    tax_rate = max(0.0, min(100.0, float(settings.get("tax_rate", 0) or 0)))
+    tax_inclusive = settings.get("tax_inclusive", True) is not False
+    tax_shipping = bool(settings.get("tax_shipping", False))
+    merchandise_gross = max(0, subtotal + gift_wrapping - discount)
+    # Product/gift-wrap prices can be tax-inclusive; shipping is a separate charge
+    # and is treated as tax-exclusive when the store explicitly enables shipping tax.
+    merchandise_tax = round(merchandise_gross * tax_rate / (100 + tax_rate)) if tax_inclusive and tax_rate else (round(merchandise_gross * tax_rate / 100) if tax_rate else 0)
+    shipping_tax = round(shipping * tax_rate / 100) if tax_shipping and tax_rate else 0
+    tax = merchandise_tax + shipping_tax
+    taxable = max(0, merchandise_gross - merchandise_tax) + (shipping if tax_shipping else 0)
+    other_tax_rate = max(0.0, min(100.0, float(settings.get("other_tax_rate", 0) or 0)))
+    other_tax = round(taxable * other_tax_rate / 100) if other_tax_rate else 0
+    other_tax_label = str(settings.get("other_tax_label") or "Other tax / cess")
     regular_total = 0
     for l in lines:
         fallback_regular = ((l.get("compare_at_price") if (l.get("compare_at_price") or 0) > (l.get("base_price") or l["price"]) else (l.get("base_price") or l["price"])) * l["qty"])
         regular_total += int(l.get("regular_line_total", fallback_regular))
-    savings = max(0, regular_total - subtotal) + discount
-    total = max(0, subtotal + gift_wrapping - discount + shipping + tax)
+    product_discount = max(0, regular_total - subtotal)
+    savings = product_discount + discount + max(0, shipping_charge - shipping)
+    total = max(0, merchandise_gross + shipping + (shipping_tax if tax_inclusive else tax) + other_tax)
     return {
         "items": lines, "errors": errors,
         "subtotal": subtotal, "gift_wrapping": gift_wrapping, "discount": discount, "coupon_code": coupon["code"] if coupon else None,
@@ -440,6 +479,13 @@ async def compute_totals(items, coupon_code=None, customer=None, state=None):
         "shipping_strategy": "consolidated_highest_product_rate",
         "shipping_note": "Combined products ship together; only the highest applicable product or store shipping rate is charged once.",
         "free_shipping_threshold": threshold, "tax": tax,
+        "tax_rate": tax_rate, "tax_inclusive": tax_inclusive, "taxable_amount": taxable,
+        "other_tax": other_tax, "other_tax_rate": other_tax_rate, "other_tax_label": other_tax_label,
+        "product_discount": product_discount, "shipping_discount": max(0, shipping_charge - shipping),
+        "cgst": round(tax / 2, 2) if state and str(state).strip().casefold() == str(settings.get("business_state", "Madhya Pradesh")).strip().casefold() else 0,
+        "sgst": round(tax - round(tax / 2, 2), 2) if state and str(state).strip().casefold() == str(settings.get("business_state", "Madhya Pradesh")).strip().casefold() else 0,
+        "igst": tax if state and str(state).strip().casefold() != str(settings.get("business_state", "Madhya Pradesh")).strip().casefold() else 0,
+        "tax_note": ("GST included in product prices" if tax_inclusive else "GST added to order total") + ("; shipping GST added separately" if tax_shipping else ""),
         "savings": savings, "total": total,
         "currency_symbol": settings.get("currency_symbol", "₹"),
     }

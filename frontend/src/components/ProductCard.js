@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { Heart, Plus, ArrowRight } from "lucide-react";
 import { useStore } from "../context/StoreContext";
-import { inr, discountPct, cn, imageUrl } from "../lib/utils";
+import { inr, discountPct, cn } from "../lib/utils";
 
 const badgeStyles = {
   New: "bg-plum text-white border-plum",
@@ -19,13 +19,17 @@ export default function ProductCard({ product, index = 0 }) {
   const [hover, setHover] = useState(false);
 
   const imgs = product.images || [];
-  const price = Number(product.price || 0);
-  const mrp = Number(product.mrp ?? product.compare_at_price ?? 0);
+  const hasVariants = product.variants_enabled !== false && Array.isArray(product.variants) && product.variants.length > 0;
+  const availableVariants = hasVariants ? product.variants.filter(v => v.available !== false) : [];
+  const lowestVariant = availableVariants.slice().sort((a,b) => Number(a.price ?? product.price ?? 0) - Number(b.price ?? product.price ?? 0))[0];
+  const price = hasVariants ? Number(lowestVariant?.price ?? product.price ?? 0) : Number(product.price || 0);
+  const mrp = Number(lowestVariant?.compare_at_price ?? product.mrp ?? product.compare_at_price ?? 0);
   const disc = discountPct(price, mrp);
   const saved = wishlist.includes(product.id);
   const available = (product.stock || 0) - (product.reserved || 0);
   const isCustom = product.product_type === "customizable" || product.customization?.enabled;
-  const soldOut = product.status === "Out of Stock" || (!isCustom && available <= 0);
+  const variantAvailable = hasVariants && product.variants.some(v => v.available !== false && Number(v.stock || 0) - Number(v.reserved || 0) > 0);
+  const soldOut = isCustom ? false : (hasVariants ? !variantAvailable : (product.status === "Out of Stock" || available <= 0));
   const description = (product.short_description || "").trim();
   const tags = (Array.isArray(product.tags) ? product.tags : []).slice(0, 2);
   const badges = (Array.isArray(product.badges) ? product.badges : []).slice(0, 2);
@@ -37,18 +41,16 @@ export default function ProductCard({ product, index = 0 }) {
       data-testid={`product-card-${product.slug}`}
     >
       <div
-        className="relative aspect-[4/3] overflow-hidden bg-cream hover-zoom"
+        className="relative aspect-square overflow-hidden bg-cream hover-zoom"
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
       >
         <Link to={`/products/${product.slug}`} className="block h-full" aria-label={`View ${product.name}`}>
           <img
-            src={imageUrl(imgs[hover && imgs[1] ? 1 : 0], 520)}
+            src={imgs[hover && imgs[1] ? 1 : 0]}
             alt={product.name}
-            loading="lazy"
-            decoding="async"
-            fetchPriority={index === 0 ? "high" : "auto"}
-            className="h-full w-full object-cover"
+            loading="lazy" decoding="async"
+            className="h-full w-full object-contain"
           />
         </Link>
 
@@ -91,14 +93,14 @@ export default function ProductCard({ product, index = 0 }) {
             <div className="rounded-full border border-line py-3 text-center text-[11px] font-semibold uppercase tracking-widest2 text-ink-muted">
               Sold Out
             </div>
-          ) : isCustom ? (
+          ) : (isCustom || hasVariants) ? (
             <Link
               to={`/products/${product.slug}`}
               className="flex h-11 w-full items-center justify-center gap-2 rounded-full border border-plum bg-white px-4 text-xs font-semibold uppercase tracking-widest text-plum transition-colors hover:bg-plum hover:text-white"
               aria-label={`Customize ${product.name}`}
               data-testid={`customize-${product.slug}`}
             >
-              Customize <ArrowRight size={14} className="transition-transform group-hover:translate-x-0.5" />
+              {hasVariants && !isCustom ? "Choose Options" : "Customize"} <ArrowRight size={14} className="transition-transform group-hover:translate-x-0.5" />
             </Link>
           ) : (
             <button

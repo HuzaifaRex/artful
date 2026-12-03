@@ -71,12 +71,12 @@ export default function Footer() {
 
   return (
     <footer className="bg-plum-wine text-cream mt-24" data-testid="footer-section">
-      <div className="container-artful py-16">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 mb-14">
+      <div className="container-artful py-10 lg:py-12">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 mb-9">
           <div className="lg:col-span-4">
             <img src="/logo-cream.webp" alt="ARTFUL" className="h-7 w-auto mb-5" data-testid="footer-logo" />
             <div className="text-cream/70 text-sm leading-relaxed max-w-xs artful-footer-description" dangerouslySetInnerHTML={{ __html: footerDescription }} />
-            <form onSubmit={subscribe} className="mt-8 flex" data-testid="newsletter-form">
+            <form onSubmit={subscribe} className="mt-5 flex" data-testid="newsletter-form">
               <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Your email" className="flex-1 bg-transparent border border-cream/30 px-4 py-3 text-sm placeholder:text-cream/40 focus:outline-none focus:border-gold" data-testid="newsletter-input" />
               <button disabled={loading} className="bg-gold text-plum-wine px-6 text-xs uppercase tracking-widest font-medium hover:bg-gold-soft transition-colors disabled:opacity-60" data-testid="newsletter-submit">Join</button>
             </form>
@@ -84,8 +84,8 @@ export default function Footer() {
           <div className="lg:col-span-8 grid grid-cols-2 sm:grid-cols-4 gap-8">
             {COLS.map((c) => (
               <div key={c.title}>
-                <h4 className="text-[11px] uppercase tracking-widest2 text-gold-soft mb-5">{c.title}</h4>
-                <ul className="space-y-3">
+                <h4 className="text-[11px] uppercase tracking-widest2 text-gold-soft mb-3">{c.title}</h4>
+                <ul className="space-y-2">
                   {c.links.map(([label, to]) => (
                     <li key={label + to}><Link to={to} className="text-sm text-cream/70 hover:text-cream transition-colors">{label}</Link></li>
                   ))}

@@ -474,7 +474,12 @@ export default function Checkout() {
           <div className="bg-surface p-6 sticky top-28">
             <h3 className="font-serif text-2xl text-plum mb-5">Your Order</h3>
             <div className="space-y-4 max-h-72 overflow-y-auto mb-5 pr-1">
-              {cart.map((i) => {
+              {cart.map((i, cartIndex) => {
+                const indexedLine = (totals?.items || [])[cartIndex];
+                const serverLine = indexedLine?.product_id === i.product_id && String(indexedLine.variant_id || "") === String(i.variant_id || "") ? indexedLine : (totals?.items || []).find(line => line.product_id === i.product_id && String(line.variant_id || "") === String(i.variant_id || ""));
+                const shownCompareAt = Number(serverLine?.compare_at_price ?? i.compare_at_price ?? 0);
+                const shownUnitPrice = Number(serverLine?.price ?? i.price ?? 0);
+                const shownLineTotal = Number(serverLine?.line_total ?? i.custom_total ?? (shownUnitPrice * Number(i.qty || 1)));
                 const isCustom = i.product_type === "customizable" || i.customization_config?.enabled;
                 const customDetails = isCustom ? getCustomizationSummary(i) : [];
                 return (
@@ -483,7 +488,7 @@ export default function Checkout() {
                       <img src={i.image} alt="" className="w-14 h-16 object-contain bg-cream rounded-md shrink-0" />
                       <div className="min-w-0">
                         <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0"><p className="text-ink leading-tight line-clamp-2 font-medium">{i.name}</p>{isCustom && <span className="inline-flex mt-1 rounded-full bg-plum-light text-plum px-2 py-0.5 text-[10px] font-semibold">Custom Print</span>}</div>
+                          <div className="min-w-0"><p className="text-ink leading-tight line-clamp-2 font-medium">{i.name}</p>{isCustom && <span className="inline-flex mt-1 rounded-full bg-plum-light text-plum px-2 py-0.5 text-[10px] font-semibold">Custom Print</span>}{i.variant_label && <p className="text-xs text-ink-secondary mt-1">Option: {i.variant_label}</p>}{Object.keys(i.variant_options || {}).length > 0 && <p className="text-[11px] text-ink-muted mt-1">{Object.entries(i.variant_options).map(([k, v]) => `${k}: ${v}`).join(" · ")}</p>}{i.variant_sku && <p className="text-[11px] text-ink-muted mt-1">SKU: {i.variant_sku}</p>}{shownCompareAt > shownUnitPrice && <p className="text-[11px] text-emerald-700 mt-1">Regular price {inr(shownCompareAt)} · Save {inr((shownCompareAt-shownUnitPrice)*Number(i.qty||1))}</p>}</div>
                           <button onClick={() => removeItem(i.key)} className="text-ink-muted hover:text-err shrink-0" data-testid={`checkout-remove-${i.key}`} aria-label="Remove"><Trash2 size={15} /></button>
                         </div>
                         {Number(i.pack_quantity || 1) > 1 && <p className="text-[11px] text-ink-muted mt-1 hidden ">Each product: {i.pack_quantity} {i.quantity_unit || "pieces"} · Quantity {i.qty} = {i.qty * Number(i.pack_quantity)} {i.quantity_unit || "pieces"}</p>}
@@ -496,7 +501,7 @@ export default function Checkout() {
                             <span className="w-8 text-center text-plum font-medium" data-testid={`checkout-qty-${i.key}`}>{i.qty}</span>
                             <button onClick={() => updateQty(i.key, i.qty + 1)} className="w-7 h-7 flex items-center justify-center text-plum hover:bg-surface rounded-r-full" data-testid={`checkout-qty-inc-${i.key}`} aria-label="Increase"><Plus size={13} /></button>
                           </div>}
-                          <span className="text-plum font-medium whitespace-nowrap">{inr(i.custom_total ?? (i.price * i.qty))}</span>
+                          <span className="text-plum font-medium whitespace-nowrap">{inr(shownLineTotal)}</span>
                         </div>
                       </div>
                     </div>
@@ -531,9 +536,11 @@ export default function Checkout() {
               <div className="space-y-3 text-sm border-t border-line pt-4" data-testid="checkout-pricing-breakdown">
                 <div className="flex justify-between text-ink-secondary"><span>Subtotal</span><span>{inr(totals.subtotal)}</span></div>
                 {Number(totals.gift_wrapping || 0) > 0 && <div className="flex justify-between text-ink-secondary" data-testid="checkout-giftwrap"><span>Gift wrapping</span><span>{inr(totals.gift_wrapping)}</span></div>}
-                {Number(totals.discount || 0) > 0 && <div className="flex justify-between text-emerald-700"><span>Discount{totals.coupon_code ? ` (${totals.coupon_code})` : ""}</span><span>-{inr(totals.discount)}</span></div>}
+                {Number(totals.product_discount || 0) > 0 && <div className="flex justify-between text-emerald-700"><span>Product savings</span><span>-{inr(totals.product_discount)}</span></div>}
+                {Number(totals.discount || 0) > 0 && <div className="flex justify-between text-emerald-700"><span>Coupon discount{totals.coupon_code ? ` (${totals.coupon_code})` : ""}</span><span>-{inr(totals.discount)}</span></div>}
                 <div className="flex justify-between text-ink-secondary"><span>Shipping</span>{totals.shipping === 0 ? <span className="font-semibold text-emerald-700">Free shipping</span> : <span>{inr(totals.shipping)}</span>}</div>
-                {Number(totals.tax || 0) > 0 && <div className="flex justify-between text-ink-secondary"><span>Tax</span><span>{inr(totals.tax)}</span></div>}
+                {Number(totals.shipping_discount || 0) > 0 && <div className="flex justify-between text-emerald-700"><span>Shipping discount</span><span>-{inr(totals.shipping_discount)}</span></div>}
+                {Number(totals.tax || 0) > 0 && <div className="rounded-lg bg-surface-secondary p-3 space-y-1.5"><div className="flex justify-between text-ink-secondary"><span>Taxable amount</span><span>{inr(totals.taxable_amount)}</span></div><div className="flex justify-between text-ink-secondary"><span>GST ({Number(totals.tax_rate || 0)}%) {totals.tax_inclusive ? "included" : "additional"}</span><span>{inr(totals.tax)}</span></div>{Number(totals.cgst || 0) > 0 && <div className="flex justify-between text-xs text-ink-muted"><span>CGST</span><span>{inr(totals.cgst)}</span></div>}{Number(totals.sgst || 0) > 0 && <div className="flex justify-between text-xs text-ink-muted"><span>SGST</span><span>{inr(totals.sgst)}</span></div>}{Number(totals.igst || 0) > 0 && <div className="flex justify-between text-xs text-ink-muted"><span>IGST</span><span>{inr(totals.igst)}</span></div>}<p className="text-[10px] text-ink-muted">{totals.tax_note || "Tax calculated using store tax settings."}</p></div>}{Number(totals.other_tax || 0) > 0 && <div className="flex justify-between text-ink-secondary"><span>{totals.other_tax_label || "Other tax / cess"} ({totals.other_tax_rate || 0}%)</span><span>{inr(totals.other_tax)}</span></div>}
                 {method === "cod" && codFee > 0 && <div className="flex justify-between text-ink-secondary"><span>Cash on Delivery fee</span><span>{inr(codFee)}</span></div>}
                 <div className="border-t border-line-subtle pt-3 flex justify-between items-center text-lg text-plum font-semibold"><span>Order total</span><span data-testid="checkout-total">{inr(totals.total + (method === "cod" ? codFee : 0))}</span></div>
                 {totals.shipping === 0 && <p className="text-[11px] text-emerald-700">Your order qualifies for free shipping.</p>}

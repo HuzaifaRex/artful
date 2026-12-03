@@ -343,7 +343,13 @@ def build_invoice_pdf(order, settings):
         summary_rows.append([_paragraph(discount_label, styles["Body"]), _paragraph(f"- {_money(pricing.get('discount'))}", styles["MetaRight"])])
     summary_rows.append([_paragraph("Shipping", styles["Body"]), _paragraph("Free" if not pricing.get("shipping") else _money(pricing.get("shipping")), styles["MetaRight"])])
     if float(pricing.get("tax") or 0) > 0:
-        summary_rows.append([_paragraph("Tax", styles["Body"]), _paragraph(_money(pricing.get("tax")), styles["MetaRight"])])
+        summary_rows.append([_paragraph(f"Taxable amount", styles["Body"]), _paragraph(_money(pricing.get("taxable_amount")), styles["MetaRight"])])
+        summary_rows.append([_paragraph(f"GST ({pricing.get('tax_rate', 0)}%)", styles["Body"]), _paragraph(_money(pricing.get("tax")), styles["MetaRight"])])
+        for tax_key, tax_label in (("cgst", "CGST"), ("sgst", "SGST"), ("igst", "IGST")):
+            if float(pricing.get(tax_key) or 0) > 0:
+                summary_rows.append([_paragraph(tax_label, styles["Body"]), _paragraph(_money(pricing.get(tax_key)), styles["MetaRight"])])
+    if float(pricing.get("other_tax") or 0) > 0:
+        summary_rows.append([_paragraph(_clean_text(pricing.get("other_tax_label") or "Other tax / cess"), styles["Body"]), _paragraph(_money(pricing.get("other_tax")), styles["MetaRight"])])
     if float(pricing.get("cod_fee") or 0) > 0:
         summary_rows.append([_paragraph("Cash on Delivery fee", styles["Body"]), _paragraph(_money(pricing.get("cod_fee")), styles["MetaRight"])])
     summary_rows.append([_paragraph("TOTAL", ParagraphStyle("TotalLabel", parent=styles["Body"], fontName="Helvetica-Bold", textColor=PLUM, fontSize=10.5)),

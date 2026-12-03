@@ -1,11 +1,3 @@
-// Add a width hint to legacy Render upload URLs. The API redirects these to Cloudinary
-// with resize/quality/format transformations, so image bytes bypass Render.
-export function imageUrl(value, width = 1000) {
-  if (!value || typeof value !== "string") return value;
-  if (value.startsWith("/api/uploads/")) return `${value}${value.includes("?") ? "&" : "?"}w=${Math.min(1600, Math.max(100, Number(width) || 1000))}`;
-  return value;
-}
-
 import { clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 

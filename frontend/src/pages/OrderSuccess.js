@@ -26,8 +26,8 @@ export default function OrderSuccess() {
           <div className="space-y-4 mb-6">
             {order.items.map((i, idx) => (
               <div key={idx} className="flex gap-4">
-                <img src={i.image} alt="" className="w-16 h-20 object-cover bg-white" />
-                <div className="flex-1"><p className="artful-product-name text-ink">{i.name}</p><p className="text-xs text-ink-muted">Qty {i.qty}{i.gift_wrap ? " · Gift wrapped" : ""}</p></div>
+                <img src={i.image} alt="" className="w-16 h-16 aspect-square object-contain bg-white rounded-md" />
+                <div className="flex-1 min-w-0"><p className="artful-product-name text-ink">{i.name}</p><p className="text-xs text-ink-muted">Qty {i.qty} · Unit {inr(i.price)}{i.gift_wrap ? " · Gift wrapped" : ""}</p>{(i.variant_snapshot?.label || i.variant_label) && <p className="text-xs text-ink-secondary mt-1">Option: {i.variant_snapshot?.label || i.variant_label}</p>}{Object.keys(i.variant_snapshot?.options || i.variant_options || {}).length > 0 && <p className="text-[11px] text-ink-muted mt-1">{Object.entries(i.variant_snapshot?.options || i.variant_options || {}).map(([k,v]) => `${k}: ${v}`).join(" · ")}</p>}<p className="text-[11px] text-ink-muted">SKU: {i.variant_snapshot?.sku || i.variant_sku || i.sku || "—"}</p></div>
                 <span className="text-plum text-sm">{inr(i.line_total ?? i.custom_total ?? (i.price * i.qty))}</span>
               </div>
             ))}
@@ -36,9 +36,12 @@ export default function OrderSuccess() {
             <div className="flex justify-between text-ink-secondary"><span>Payment</span><span className="capitalize">{order.payment.status.replace("_", " ")}{order.payment.dev_mode ? " (Demo)" : ""}</span></div>
             <div className="flex justify-between text-ink-secondary"><span>Subtotal</span><span>{inr(order.pricing.subtotal)}</span></div>
             {Number(order.pricing.gift_wrapping || 0) > 0 && <div className="flex justify-between text-ink-secondary"><span>Gift wrapping</span><span>{inr(order.pricing.gift_wrapping)}</span></div>}
-            {Number(order.pricing.discount || 0) > 0 && <div className="flex justify-between text-emerald-700"><span>Discount{order.pricing.coupon_code ? ` (${order.pricing.coupon_code})` : ""}</span><span>−{inr(order.pricing.discount)}</span></div>}
+            {Number(order.pricing.product_discount || 0) > 0 && <div className="flex justify-between text-emerald-700"><span>Product savings</span><span>−{inr(order.pricing.product_discount)}</span></div>}
+            {Number(order.pricing.discount || 0) > 0 && <div className="flex justify-between text-emerald-700"><span>Coupon discount{order.pricing.coupon_code ? ` (${order.pricing.coupon_code})` : ""}</span><span>−{inr(order.pricing.discount)}</span></div>}
             <div className="flex justify-between text-ink-secondary"><span>Shipping</span><span>{order.pricing.shipping ? inr(order.pricing.shipping) : "Free shipping"}</span></div>
-            {Number(order.pricing.tax || 0) > 0 && <div className="flex justify-between text-ink-secondary"><span>Tax</span><span>{inr(order.pricing.tax)}</span></div>}
+            {Number(order.pricing.shipping_discount || 0) > 0 && <div className="flex justify-between text-emerald-700"><span>Shipping discount</span><span>−{inr(order.pricing.shipping_discount)}</span></div>}
+            {Number(order.pricing.tax || 0) > 0 && <><div className="flex justify-between text-ink-secondary"><span>Taxable amount</span><span>{inr(order.pricing.taxable_amount)}</span></div><div className="flex justify-between text-ink-secondary"><span>GST ({order.pricing.tax_rate || 0}%)</span><span>{inr(order.pricing.tax)}</span></div>{Number(order.pricing.cgst || 0)>0 && <div className="flex justify-between text-xs text-ink-muted"><span>CGST</span><span>{inr(order.pricing.cgst)}</span></div>}{Number(order.pricing.sgst || 0)>0 && <div className="flex justify-between text-xs text-ink-muted"><span>SGST</span><span>{inr(order.pricing.sgst)}</span></div>}{Number(order.pricing.igst || 0)>0 && <div className="flex justify-between text-xs text-ink-muted"><span>IGST</span><span>{inr(order.pricing.igst)}</span></div>}</>}
+            {Number(order.pricing.other_tax || 0) > 0 && <div className="flex justify-between text-ink-secondary"><span>{order.pricing.other_tax_label || "Other tax / cess"}</span><span>{inr(order.pricing.other_tax)}</span></div>}
             {Number(order.pricing.cod_fee || 0) > 0 && <div className="flex justify-between text-ink-secondary"><span>Cash on Delivery fee</span><span>{inr(order.pricing.cod_fee)}</span></div>}
             <div className="flex justify-between text-plum font-medium text-lg border-t border-line pt-3"><span>Order Total</span><span>{inr(order.pricing.total)}</span></div>
           </div>

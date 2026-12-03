@@ -164,6 +164,11 @@ function ProductForm({ product, cats, onClose, onSaved }) {
     video: null, ...product,
   });
   const [tab, setTab] = useState("basic");
+  const variants = Array.isArray(f.variants) ? f.variants : [];
+  const setVariants = (next) => { set("variants", next); set("variants_enabled", next.length > 0); };
+  const addVariant = () => setVariants([...variants, { id: `variant-${Date.now()}-${variants.length}`, label: "", options: {}, price: Number(f.price || 0), sku: `${String(f.sku || f.name || "ITEM").replace(/[^a-z0-9]/gi, "").toUpperCase().slice(0,10)}-${variants.length + 1}`, stock: 0, available: true, images: [] }]);
+  const updateVariant = (idx, patch) => setVariants(variants.map((v, i) => i === idx ? { ...v, ...patch } : v));
+  const removeVariant = (idx) => setVariants(variants.filter((_, i) => i !== idx));
   const [saving, setSaving] = useState(false);
   const [filterDefinitions, setFilterDefinitions] = useState([]);
   useEffect(() => { adminApi.get("/product-filters").then(({ data }) => setFilterDefinitions((data.items || []).filter((x) => x.status === "Active" && (!(x.category_slugs || []).length || (x.category_slugs || []).includes(f.category_slug))))).catch(() => setFilterDefinitions([])); }, [f.category_slug]);
@@ -282,6 +287,8 @@ function ProductForm({ product, cats, onClose, onSaved }) {
     const payload = {
       ...f,
       product_type: f.product_type,
+      variants_enabled: f.product_type === "standard" && (f.variants_enabled === true || (f.variants_enabled === undefined && variants.length > 0)),
+      variants: f.product_type === "standard" ? variants.map(v => ({ ...v, price: Math.max(0, Number(v.price ?? f.price ?? 0)), stock: Math.max(0, Number(v.stock || 0)), available: v.available !== false, options: Object.fromEntries(Object.entries(v.options || {}).map(([k,val]) => [String(k).trim(), String(val).trim()]).filter(([k,val]) => k && val)), images: Array.isArray(v.images) ? v.images : (v.image ? [v.image] : []) })) : [],
       price: Number(f.price || ((f.customization?.pricing?.quantity_tiers || []).map(t => Number(t.price || 0)).filter(Boolean).sort((a,b) => a-b)[0] || (f.customization?.pricing?.rules || []).map(r => Number(r.price || 0)).filter(Boolean).sort((a,b) => a-b)[0] || 0)),
       cost_price: Number(f.cost_price || 0),
       mrp: f.mrp ? Number(f.mrp) : (f.compare_at_price ? Number(f.compare_at_price) : null),
@@ -321,6 +328,7 @@ function ProductForm({ product, cats, onClose, onSaved }) {
       <div className="border-b border-gray-200 flex items-center gap-1 mb-5">
         <button type="button" className={tabCls("basic")} onClick={() => setTab("basic")}>Basic Details</button>
         {f.product_type === "customizable" && <><button type="button" className={tabCls("custom")} onClick={() => setTab("custom")}>Customization</button><button type="button" className={tabCls("pricing")} onClick={() => setTab("pricing")}>Pricing</button></>}
+        {f.product_type === "standard" && <button type="button" className={tabCls("variants")} onClick={() => setTab("variants")}>Variants</button>}
       </div>
 
       {tab === "basic" && <div className="grid sm:grid-cols-2 gap-4">
@@ -372,6 +380,18 @@ function ProductForm({ product, cats, onClose, onSaved }) {
         <Field label="Occasion (comma separated)"><input value={Array.isArray(f.occasion) ? f.occasion.join(", ") : f.occasion} onChange={(e) => set("occasion", e.target.value)} className={inputCls} /></Field>
         <div className="sm:col-span-2"><Field label="Badges"><div className="flex flex-wrap gap-2">{BADGES.map((b) => <button key={b} type="button" onClick={() => toggleBadge(b)} className={`px-3 py-1 text-xs rounded border ${f.badges.includes(b) ? "bg-plum text-white border-plum" : "border-gray-300 text-gray-600"}`}>{b}</button>)}</div></Field></div>
         <div className="sm:col-span-2 rounded-lg border border-gray-100 bg-gray-50 p-4"><label className="flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" checked={!!f.personalization?.enabled} onChange={(e) => set("personalization", { ...(f.personalization || {}), enabled: e.target.checked })} className="accent-plum" /> Enable personalization</label>{f.personalization?.enabled && <div className="grid sm:grid-cols-2 gap-3 mt-3"><Field label="Personalisation label"><input value={f.personalization?.label || "Personalise this gift"} onChange={(e) => set("personalization", { ...f.personalization, label: e.target.value })} className={inputCls}/></Field><Field label="Character limit"><input type="number" min="1" max="200" value={f.personalization?.char_limit || 30} onChange={(e) => set("personalization", { ...f.personalization, char_limit: Math.min(200, Math.max(1, Number(e.target.value || 30))) })} className={inputCls}/></Field></div>}</div>
+      </div>}
+
+      {tab === "variants" && f.product_type === "standard" && <div className="space-y-4">
+        <div className="rounded-xl border border-plum/20 bg-plum/5 p-4"><label className="flex items-center gap-2 text-sm font-semibold text-gray-900"><input type="checkbox" checked={f.variants_enabled === true || (f.variants_enabled === undefined && variants.length > 0)} onChange={(e) => { set("variants_enabled", e.target.checked); if (e.target.checked && !variants.length) addVariant(); }} className="accent-plum"/> Enable product variants</label><p className="text-xs text-gray-500 mt-1">Create any option types (Colour, Size, Design, Material, etc.). Each sellable combination has its own price, SKU, stock and image gallery.</p></div>
+        {!!f.variants_enabled && <><div className="flex items-center justify-between"><div><h4 className="font-semibold text-sm text-gray-900">Sellable variants</h4><p className="text-xs text-gray-500">Add one row per purchasable combination. Use option name/value pairs for any configuration.</p></div><button type="button" onClick={addVariant} className="rounded-lg bg-plum px-3 py-2 text-xs font-semibold text-white">+ Add variant</button></div>
+        {variants.map((v, i) => <div key={v.id || i} className="rounded-xl border border-gray-200 p-4 space-y-3"><div className="flex items-center justify-between"><b className="text-sm">Variant {i + 1}</b><button type="button" onClick={() => removeVariant(i)} className="text-xs text-red-600 underline">Delete</button></div>
+          <div className="grid sm:grid-cols-2 gap-3"><Field label="Display label"><input className={inputCls} value={v.label || ""} onChange={e => updateVariant(i,{label:e.target.value})} placeholder="Auto from option values (optional)"/></Field><Field label="Variant SKU"><input className={inputCls} value={v.sku || ""} onChange={e => updateVariant(i,{sku:e.target.value})}/></Field><Field label="Price (₹)"><input className={inputCls} type="number" min="0" value={v.price ?? ""} onChange={e => updateVariant(i,{price:Number(e.target.value)})}/></Field><Field label="Stock"><input className={inputCls} type="number" min="0" value={v.stock ?? 0} onChange={e => updateVariant(i,{stock:Math.max(0,Number(e.target.value))})}/></Field></div>
+          <div className="space-y-2"><div className="flex items-center justify-between"><span className="text-xs font-semibold text-gray-700">Custom option values</span><button type="button" className="text-xs text-plum underline" onClick={() => { const key = `Option ${Object.keys(v.options || {}).length + 1}`; updateVariant(i,{options:{...(v.options || {}),[key]:""}}); }}>+ Add option</button></div>{Object.entries(v.options || {}).map(([key,val]) => <div key={key} className="grid grid-cols-2 gap-2"><input className={inputCls} aria-label="Option name" value={key} onChange={e => { const next={...(v.options||{})}; const value=next[key]; delete next[key]; next[e.target.value]=value; updateVariant(i,{options:next}); }}/><input className={inputCls} aria-label="Option value" value={val} onChange={e => updateVariant(i,{options:{...(v.options||{}),[key]:e.target.value}})}/></div>)}</div>
+          <Field label="Variant images"><MultiImageUpload value={Array.isArray(v.images) ? v.images : (v.image ? [v.image] : [])} onChange={images => updateVariant(i,{images,image:images[0] || ""})} testid={`variant-${i}-images`}/></Field>
+          <label className="flex items-center gap-2 text-xs text-gray-700"><input type="checkbox" checked={v.available !== false} onChange={e => updateVariant(i,{available:e.target.checked})} className="accent-plum"/> Available for purchase</label>
+        </div>)}
+        {!variants.length && <p className="text-sm text-gray-500 text-center py-6">No variants added yet.</p>}</>}
       </div>}
 
       {tab === "custom" && f.product_type === "customizable" && <div className="space-y-5">

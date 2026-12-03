@@ -1,0 +1,14 @@
+{
+  "files": {
+    "main.css": "/static/css/main.f96255e2.css",
+    "main.js": "/static/js/main.7429f672.js",
+    "static/media/Arcon-Regular.otf": "/static/media/Arcon-Regular.89801b90a0dc72ede613.otf",
+    "index.html": "/index.html",
+    "main.f96255e2.css.map": "/static/css/main.f96255e2.css.map",
+    "main.7429f672.js.map": "/static/js/main.7429f672.js.map"
+  },
+  "entrypoints": [
+    "static/css/main.f96255e2.css",
+    "static/js/main.7429f672.js"
+  ]
+}

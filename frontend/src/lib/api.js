@@ -4,32 +4,28 @@ const BASE = process.env.REACT_APP_BACKEND_URL;
 export const API = `${BASE}/api`;
 
 export const api = axios.create({ baseURL: API });
-
-// Short-lived cache + in-flight request deduplication for public GET endpoints.
-// Authenticated requests are deliberately never cached.
-const publicGetCache = new Map();
-const publicGetPending = new Map();
-const PUBLIC_CACHE_TTL = 20_000;
-const originalGet = api.get.bind(api);
-api.get = (url, config = {}) => {
-  const token = localStorage.getItem("artful_token");
-  if (token || config.cache === false) return originalGet(url, config);
-  const params = config.params ? JSON.stringify(config.params) : "";
-  const key = `${url}|${params}`;
-  const now = Date.now();
-  const cached = publicGetCache.get(key);
-  if (cached && cached.expires > now) return Promise.resolve(cached.response);
-  if (publicGetPending.has(key)) return publicGetPending.get(key);
-  const requestConfig = { ...config };
-  delete requestConfig.cache;
-  const pending = originalGet(url, requestConfig).then((response) => {
-    publicGetCache.set(key, { response, expires: Date.now() + PUBLIC_CACHE_TTL });
-    return response;
-  }).finally(() => publicGetPending.delete(key));
-  publicGetPending.set(key, pending);
-  return pending;
-};
 export const adminApi = axios.create({ baseURL: `${API}/admin` });
+
+// Small in-memory GET cache prevents duplicate category/settings requests across
+// homepage widgets and catalog surfaces; admin writes invalidate it immediately.
+const getCache = new Map();
+const getInflight = new Map();
+export function clearGetCache(prefix = "") {
+  if (!prefix) { getCache.clear(); return; }
+  for (const key of getCache.keys()) if (key.startsWith(prefix)) getCache.delete(key);
+}
+export function cachedGet(url, config = {}, ttlMs = 30000) {
+  const key = `${url}?${JSON.stringify(config.params || {})}`;
+  const cached = getCache.get(key);
+  if (cached && cached.expires > Date.now()) return Promise.resolve(cached.response);
+  if (getInflight.has(key)) return getInflight.get(key);
+  const request = api.get(url, config).then(response => {
+    getCache.set(key, { response, expires: Date.now() + ttlMs });
+    return response;
+  }).finally(() => getInflight.delete(key));
+  getInflight.set(key, request);
+  return request;
+}
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem("artful_token");
@@ -41,6 +37,11 @@ adminApi.interceptors.request.use((config) => {
   const token = localStorage.getItem("artful_admin_token");
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
+});
+
+adminApi.interceptors.response.use((response) => {
+  if (String(response.config?.method || "get").toLowerCase() !== "get") clearGetCache();
+  return response;
 });
 
 export function apiError(e, fallback = "Something went wrong. Please try again.") {

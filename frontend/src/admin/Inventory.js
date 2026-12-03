@@ -25,6 +25,9 @@ function ProductInventoryModal({ product, onClose, reload }) {
   const [mode, setMode] = useState("add");
   const [reason, setReason] = useState("New Purchase");
   const [notes, setNotes] = useState("");
+  const [variantId, setVariantId] = useState(product.variants?.[0]?.id || "");
+  const selectedVariant = (product.variants || []).find(v => v.id === variantId);
+  const savingTarget = product.variants_enabled && product.variants?.length ? selectedVariant : null;
   const [saving, setSaving] = useState(false);
   const [movements, setMovements] = useState([]);
 
@@ -38,7 +41,7 @@ function ProductInventoryModal({ product, onClose, reload }) {
     if (!qty) return toast.error("Enter a quantity.");
     setSaving(true);
     try {
-      await adminApi.post("/inventory/adjust", { product_id: product.id, quantity: qty, action: mode, reason, notes });
+      await adminApi.post("/inventory/adjust", { product_id: product.id, variant_id: savingTarget?.id || undefined, quantity: qty, action: mode, reason, notes });
       toast.success(mode === "add" ? "Stock added" : "Stock removed");
       await reload();
       onClose();
@@ -64,6 +67,8 @@ function ProductInventoryModal({ product, onClose, reload }) {
         <div><p className="text-xs text-gray-500">MRP</p><p className="font-semibold mt-1">{inr(product.mrp || 0)}</p></div>
       </div>
       <div className="rounded-2xl bg-gray-50 border border-gray-200 p-4 space-y-4">
+        {product.variants_enabled && <Field label="Variant to adjust"><select value={variantId} onChange={e => setVariantId(e.target.value)} className={inputCls}>{(product.variants || []).map(v => <option key={v.id} value={v.id}>{v.label || v.name || Object.values(v.options || {}).join(" / ")} · {v.sku || "No SKU"} · Stock {v.stock} / Reserved {v.reserved || 0}</option>)}</select></Field>}
+        {savingTarget && <div className="rounded-lg bg-white border border-gray-200 p-3 text-xs text-gray-600">Selected variant: <b>{savingTarget.label || savingTarget.name || savingTarget.id}</b> · Available {Math.max(0, Number(savingTarget.stock || 0)-Number(savingTarget.reserved || 0))}</div>}
         <div className="flex items-center justify-between"><div><p className="font-semibold text-gray-900">Stock adjustment</p><p className="text-xs text-gray-500 mt-1">Update physical inventory with an auditable reason.</p></div><span className="text-xs text-gray-400">Available = Total − Reserved</span></div>
         <div className="grid sm:grid-cols-2 gap-4">
           <Field label="Action"><div className="grid grid-cols-2 gap-2"><button onClick={() => setMode("add")} className={`px-3 py-2 rounded-lg border text-sm flex items-center justify-center gap-2 ${mode === "add" ? "bg-plum text-white border-plum" : "bg-white border-gray-300 text-gray-700"}`}><Plus size={15}/> Add Stock</button><button onClick={() => setMode("remove")} className={`px-3 py-2 rounded-lg border text-sm flex items-center justify-center gap-2 ${mode === "remove" ? "bg-plum text-white border-plum" : "bg-white border-gray-300 text-gray-700"}`}><Minus size={15}/> Remove</button></div></Field>
@@ -71,7 +76,7 @@ function ProductInventoryModal({ product, onClose, reload }) {
           <Field label="Reason"><select value={reason} onChange={(e) => setReason(e.target.value)} className={inputCls}>{reasons.map((x) => <option key={x}>{x}</option>)}</select></Field>
           <Field label="Notes (optional)"><input value={notes} onChange={(e) => setNotes(e.target.value)} className={inputCls} placeholder="Reference, batch, supplier…" /></Field>
         </div>
-        <div className="flex justify-end"><button onClick={update} disabled={saving} className="px-4 py-2 rounded-lg bg-plum text-white text-sm disabled:opacity-50">{saving ? "Updating…" : "Update Stock"}</button></div>
+        <div className="flex justify-end"><button onClick={update} disabled={saving || (!!product.variants_enabled && !savingTarget)} className="px-4 py-2 rounded-lg bg-plum text-white text-sm disabled:opacity-50">{saving ? "Updating…" : "Update Stock"}</button></div>
       </div>
       <div>
         <div className="flex items-center gap-2 mb-3"><History size={16} className="text-plum"/><h4 className="font-semibold">Recent inventory history</h4></div>

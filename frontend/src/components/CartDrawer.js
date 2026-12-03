@@ -55,7 +55,7 @@ export default function CartDrawer() {
                       <Link to={`/products/${item.slug}`} onClick={() => setCartOpen(false)} className="artful-product-name text-base text-ink leading-tight line-clamp-2">{item.name}</Link>
                       <button onClick={() => removeItem(item.key)} className="text-ink-muted hover:text-err shrink-0" data-testid={`cart-remove-${item.slug}`}><Trash2 size={15} /></button>
                     </div>
-                    {item.gift_wrap && <p className="text-[11px] text-plum mt-0.5">+ Gift wrap · {inr(item.wrap_price ?? item.gift_wrap_price ?? 199)} × {item.qty}</p>}
+                    {item.variant_label && <p className="text-xs text-ink-secondary mt-1">Option: {item.variant_label}</p>}{Object.keys(item.variant_options || {}).length > 0 && <p className="text-xs text-ink-muted mt-1">{Object.entries(item.variant_options).map(([k, v]) => `${k}: ${v}`).join(" · ")}</p>}{item.variant_sku && <p className="text-[11px] text-ink-muted mt-1">SKU: {item.variant_sku}</p>}{item.gift_wrap && <p className="text-[11px] text-plum mt-0.5">+ Gift wrap · {inr(item.wrap_price ?? item.gift_wrap_price ?? 199)} × {item.qty}</p>}
                     {item.personalization && <p className="text-[11px] text-ink-muted mt-0.5 truncate">"{item.personalization}"</p>}
                     {item.bulk_order && item.qty >= Number(item.bulk_order.min_quantity || 0) && <p className="text-[11px] text-violet-700 mt-0.5">Bulk rate applied · {inr(item.price)} / item</p>}
                     <div className="flex items-center justify-between mt-2">
