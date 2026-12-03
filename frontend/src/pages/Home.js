@@ -16,6 +16,22 @@ function cleanHomepageCopy(value) {
   return value;
 }
 
+function MobileCategoryCircles() {
+  const [cats, setCats] = useState([]);
+  useEffect(() => { cachedGet("/categories").then(({ data }) => setCats(data.items || [])).catch(() => setCats([])); }, []);
+  if (!cats.length) return null;
+  return (
+    <section className="artful-mobile-categories px-3" aria-label="Shop by category" data-testid="mobile-category-circles">
+      <div className="artful-mobile-category-track hide-scrollbar">
+        {cats.map((c) => <Link key={c.slug} to={`/categories/${c.slug}`} className="artful-mobile-category" data-testid={`mobile-category-${c.slug}`}>
+          <div className="artful-mobile-category-image">{c.image ? <img src={c.image} alt={c.name} loading="lazy" decoding="async" /> : <span className="flex w-full h-full items-center justify-center text-plum text-lg">{String(c.name || "?").slice(0,1)}</span>}</div>
+          <div className="artful-mobile-category-name text-ink-secondary">{c.name}</div>
+        </Link>)}
+      </div>
+    </section>
+  );
+}
+
 /* ---------------- MEDIA-ONLY HERO CAROUSEL (admin controlled) ---------------- */
 function safeDestination(value) {
   const url = String(value || "").trim();
@@ -83,6 +99,31 @@ function HeroCarousel({ section, banners = [] }) {
 }
 
 
+
+
+/* ---------------- OTHER SECTIONS ---------------- */
+function ProductRail({ heading, subheading, collectionSlug }) {
+  const [items, setItems] = useState(null);
+  useEffect(() => {
+    api.get(`/products?collection=${collectionSlug}&page_size=8`).then(({ data }) => setItems(data.items)).catch(() => setItems([]));
+  }, [collectionSlug]);
+  return (
+    <section className="container-artful py-16 lg:py-20" data-testid={`rail-${collectionSlug}`}>
+      <div className="flex items-end justify-between mb-10">
+        <div>
+          <h2 className="section-title">{heading}</h2>
+          {subheading && <p className="text-ink-secondary mt-2 max-w-md">{subheading}</p>}
+        </div>
+        <Link to={`/collections/${collectionSlug}`} className="btn-ghost !px-0 hidden sm:flex">View All <ArrowRight size={15} /></Link>
+      </div>
+      <div className="artful-product-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 sm:gap-x-5 gap-y-6 sm:gap-y-10">
+        {!items ? [0, 1, 2, 3].map((i) => <ProductSkeleton key={i} />)
+          : items.slice(0, 4).map((p, i) => <ProductCard key={p.id} product={p} index={i} />)}
+      </div>
+    </section>
+  );
+}
+
 function AllProductsSection() {
   const [items, setItems] = useState([]);
   const [page, setPage] = useState(1);
@@ -126,28 +167,10 @@ function AllProductsSection() {
   );
 }
 
-/* ---------------- OTHER SECTIONS ---------------- */
-function ProductRail({ heading, subheading, collectionSlug }) {
-  const [items, setItems] = useState(null);
-  useEffect(() => {
-    api.get(`/products?collection=${collectionSlug}&page_size=8`).then(({ data }) => setItems(data.items)).catch(() => setItems([]));
-  }, [collectionSlug]);
-  return (
-    <section className="container-artful py-16 lg:py-20" data-testid={`rail-${collectionSlug}`}>
-      <div className="flex items-end justify-between mb-10">
-        <div>
-          <h2 className="section-title">{heading}</h2>
-          {subheading && <p className="text-ink-secondary mt-2 max-w-md">{subheading}</p>}
-        </div>
-        <Link to={`/collections/${collectionSlug}`} className="btn-ghost !px-0 hidden sm:flex">View All <ArrowRight size={15} /></Link>
-      </div>
-      <div className="artful-product-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 sm:gap-x-5 gap-y-6 sm:gap-y-10">
-        {!items ? [0, 1, 2, 3].map((i) => <ProductSkeleton key={i} />)
-          : items.slice(0, 4).map((p, i) => <ProductCard key={p.id} product={p} index={i} />)}
-      </div>
-    </section>
-  );
-}
+
+
+
+
 
 function CategoriesSection({ s }) {
   const [cats, setCats] = useState([]);

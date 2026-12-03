@@ -498,7 +498,7 @@ b{
 .artful-hero-media { width: 100%; height: 100%; aspect-ratio: 2 / 1; object-fit: cover; display: block; }
 
 @media (max-width: 639px) {
-  .artful-hero-media-wrap, .artful-hero-media { aspect-ratio: 5 / 4; }
+  .artful-hero-media-wrap, .artful-hero-media { aspect-ratio: 2 / 1; }
   .container-artful { padding-left: 1rem; padding-right: 1rem; }
 }
 /* Prevent layout shifts while product images load. */
