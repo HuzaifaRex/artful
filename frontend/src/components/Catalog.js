@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { SlidersHorizontal, X, ChevronDown } from "lucide-react";
 import { api, cachedGet } from "../lib/api";
@@ -19,11 +19,14 @@ export default function Catalog({ fixed = {}, title, subtitle }) {
   const [items, setItems] = useState(null);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
+  const [nextPage, setNextPage] = useState(1);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const sentinelRef = useRef(null);
+  const requestRef = useRef(false);
   const [cats, setCats] = useState([]);
   const [dynamicFilters, setDynamicFilters] = useState([]);
   const [showFilters, setShowFilters] = useState(false);
 
-  const page = parseInt(params.get("page") || "1");
   const sort = params.get("sort") || "featured";
   const category = fixed.category || params.get("category") || "";
   const occasion = params.get("occasion") || "";
@@ -50,10 +53,12 @@ export default function Catalog({ fixed = {}, title, subtitle }) {
     setParams(next);
   };
 
-  const load = useCallback(async () => {
-    setItems(null);
+  const load = useCallback(async (requestedPage = 1, append = false) => {
+    if (requestRef.current) return;
+    requestRef.current = true;
+    if (append) setLoadingMore(true); else { setItems(null); setNextPage(1); setPages(1); }
     const qp = new URLSearchParams();
-    qp.set("page", page); qp.set("page_size", "12"); qp.set("sort", sort);
+    qp.set("page", requestedPage); qp.set("page_size", "24"); qp.set("sort", sort);
     if (category) qp.set("category", category);
     if (fixed.collection) qp.set("collection", fixed.collection);
     if (occasion) qp.set("occasion", occasion);
@@ -63,11 +68,21 @@ export default function Catalog({ fixed = {}, title, subtitle }) {
     if (priceBand) { const [mn, mx] = priceBand.split("-"); if (mn) qp.set("min_price", mn); if (mx) qp.set("max_price", mx); }
     try {
       const { data } = await api.get(`/products?${qp.toString()}`);
-      setItems(data.items); setTotal(data.total); setPages(data.pages);
-    } catch { setItems([]); }
-  }, [page, sort, category, occasion, recipient, priceBand, onSale, fixed.collection, selectedDynamic.join("|")]);
+      setItems(current => append ? [...(current || []), ...(data.items || [])] : (data.items || []));
+      setTotal(data.total); setPages(data.pages || 1); setNextPage(requestedPage + 1);
+    } catch { if (!append) setItems([]); }
+    finally { requestRef.current = false; setLoadingMore(false); }
+  }, [sort, category, occasion, recipient, priceBand, onSale, fixed.collection, selectedDynamic.join("|")]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(1, false); }, [load]);
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (!node || items === null || nextPage > pages) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries[0]?.isIntersecting && !requestRef.current) load(nextPage, true);
+    }, { rootMargin: "600px 0px" });
+    observer.observe(node); return () => observer.disconnect();
+  }, [items, nextPage, pages, load]);
 
   const update = (key, val) => {
     const next = new URLSearchParams(params);
@@ -179,18 +194,18 @@ export default function Catalog({ fixed = {}, title, subtitle }) {
 
   return (
     <div>
-      <div className="bg-surface py-12 lg:py-16">
+      <div className="bg-surface py-6 sm:py-8">
         <div className="container-artful text-center">
           <h1 className="section-title">{title || "Shop All"}</h1>
           {subtitle && <p className="text-ink-secondary mt-3 max-w-xl mx-auto">{subtitle}</p>}
         </div>
       </div>
-      <div className="container-artful py-10">
+      <div className="container-artful py-5 sm:py-7">
         {!fixed.category && <nav aria-label="Shop categories" className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-4 mb-5 border-b border-line" data-testid="shop-category-nav">
           <button type="button" onClick={() => update("category", "")} aria-current={!category ? "page" : undefined} className={`shrink-0 rounded-full px-4 py-2 text-xs font-semibold transition-colors ${!category ? "bg-plum text-white" : "border border-line text-ink-secondary hover:border-plum hover:text-plum"}`} data-testid="shop-all-products">All Products</button>
           {cats.map(c => <button key={c.slug} type="button" onClick={() => update("category", c.slug)} aria-current={category === c.slug ? "page" : undefined} className={`shrink-0 rounded-full px-4 py-2 text-xs font-semibold capitalize transition-colors ${category === c.slug ? "bg-plum text-white" : "border border-line text-ink-secondary hover:border-plum hover:text-plum"}`} data-testid={`shop-category-${c.slug}`}>{c.name}</button>)}
         </nav>}
-        <div className="flex items-center justify-between mb-8 pb-4 border-b border-line">
+        <div className="flex items-center justify-between mb-5 pb-3 border-b border-line">
           <div className="flex items-center gap-4">
             <button onClick={() => setShowFilters(true)} className="lg:hidden flex items-center gap-2 text-sm text-plum" data-testid="filter-toggle"><SlidersHorizontal size={16} /> Filters {activeCount > 0 && `(${activeCount})`}</button>
             <p className="text-sm text-ink-muted hidden sm:block">{total} products</p>
@@ -215,13 +230,10 @@ export default function Catalog({ fixed = {}, title, subtitle }) {
                 <div className="artful-product-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-10" data-testid="product-catalog-grid">
                   {items.map((p, i) => <ProductCard key={p.id} product={p} index={i} />)}
                 </div>
-                {pages > 1 && (
-                  <div className="flex items-center justify-center gap-2 mt-14">
-                    {[...Array(pages)].map((_, i) => (
-                      <button key={i} onClick={() => update("page", String(i + 1))} className={`w-10 h-10 text-sm ${page === i + 1 ? "bg-plum text-white" : "border border-line text-ink-secondary hover:border-plum"}`} data-testid={`page-${i + 1}`}>{i + 1}</button>
-                    ))}
-                  </div>
-                )}
+                {loadingMore && <p className="text-center text-sm text-ink-muted py-6" role="status">Loading more products…</p>}
+                {nextPage <= pages && <div className="text-center py-4"><button type="button" className="btn-outline" onClick={() => load(nextPage, true)} disabled={loadingMore}>Load more products</button></div>}
+                <div ref={sentinelRef} aria-hidden="true" className="h-2" />
+                {nextPage > pages && total > 0 && <p className="text-center text-sm text-ink-muted py-6">You’ve reached the end of the products.</p>}
               </>
             )}
           </div>

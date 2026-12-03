@@ -293,56 +293,75 @@ option,
   }
 }
 
+/* Homepage category circles: one compact, horizontally scrollable row on every screen. */
 .artful-mobile-categories {
-  display: none;
+  display: block;
+  width: 100%;
+  padding: 8px 0 10px;
+  margin: 0;
+  background: rgb(var(--c-surface));
 }
 
+.artful-mobile-category-track {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: clamp(12px, 2vw, 24px);
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x proximity;
+  padding: 4px 16px 8px;
+  scrollbar-width: none;
+}
+.artful-mobile-category-track::-webkit-scrollbar { display: none; }
+
+.artful-mobile-category {
+  flex: 0 0 clamp(72px, 8vw, 104px);
+  width: clamp(72px, 8vw, 104px);
+  min-width: 0;
+  scroll-snap-align: start;
+  text-align: center;
+}
+
+.artful-mobile-category-image {
+  width: clamp(64px, 7vw, 88px);
+  height: clamp(64px, 7vw, 88px);
+  margin-inline: auto;
+  border: 2px solid var(--plum);
+  border-radius: 50%;
+  padding: 2px;
+  overflow: hidden;
+  background: rgb(var(--c-surface));
+}
+
+.artful-mobile-category-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 50%;
+}
+
+.artful-mobile-category-name {
+  font-size: clamp(10px, .85vw, 12px);
+  line-height: 1.25;
+  margin-top: 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 768px) {
+  .artful-mobile-categories { padding-top: 6px; padding-bottom: 8px; }
+  .artful-mobile-category-track { padding-left: max(24px, calc((100vw - 1280px) / 2)); padding-right: max(24px, calc((100vw - 1280px) / 2)); }
+}
 @media (max-width: 767px) {
-  .artful-mobile-categories {
-    display: block;
-  }
-
-  .artful-mobile-category-track {
-    display: flex;
-    gap: 12px;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scroll-snap-type: x mandatory;
-    padding: 12px 16px 15px;
-  }
-
-  .artful-mobile-category {
-    flex: 0 0 72px;
-    width: 72px;
-    scroll-snap-align: start;
-    text-align: center;
-  }
-
-  .artful-mobile-category-image {
-    width: 68px;
-    height: 68px;
-    border: 2px solid var(--plum);
-    border-radius: 50%;
-    padding: 2px;
-    overflow: hidden;
-    background: rgb(var(--c-surface));
-  }
-
-  .artful-mobile-category-image img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-    border-radius: 50%;
-  }
-
-  .artful-mobile-category-name {
-    font-size: 11px;
-    line-height: 1.25;
-    margin-top: 6px;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
+  .artful-mobile-category { flex-basis: 72px; width: 72px; }
+  .artful-mobile-category-image { width: 64px; height: 64px; }
+  .artful-mobile-category-name { font-size: 10px; }
 }
 
 .artful-hero-media-wrap {
@@ -474,8 +493,10 @@ b{
 /* ARTFUL responsive polish: consistent media frames and tighter premium spacing */
 .artful-product-grid > * { min-width: 0; }
 .artful-product-grid img { max-width: 100%; }
-.artful-hero-media-wrap { aspect-ratio: 2 / 1; }
-.artful-hero-media { width: 100%; height: 100%; aspect-ratio: 2 / 1; object-fit: contain; display: block; }
+.artful-hero-media-wrap { aspect-ratio: 2 / 1; padding: 8px 12px; }
+
+.artful-hero-media { width: 100%; height: 100%; aspect-ratio: 2 / 1; object-fit: cover; display: block; }
+
 @media (max-width: 639px) {
   .artful-hero-media-wrap, .artful-hero-media { aspect-ratio: 5 / 4; }
   .container-artful { padding-left: 1rem; padding-right: 1rem; }
@@ -483,6 +504,8 @@ b{
 /* Prevent layout shifts while product images load. */
 .artful-product-grid article img { aspect-ratio: 1 / 1; }
 footer[data-testid="footer-section"] { margin-top: 3rem; }
+[data-testid="hero-section"] { margin-bottom: 0 !important; padding-bottom: 0 !important; }
+[data-testid="hero-dots"] { padding-top: 4px !important; padding-bottom: 4px !important; }
 footer[data-testid="footer-section"] .container-artful { padding-top: 2.5rem; padding-bottom: 2rem; }
 
 @media (hover: hover) and (pointer: fine) {
@@ -509,3 +532,28 @@ footer[data-testid="footer-section"] .container-artful { padding-top: 2.5rem; pa
   footer[data-testid="footer-section"] .container-artful { padding-top: 1.75rem; padding-bottom: 1.5rem; }
   footer[data-testid="footer-section"] .grid { row-gap: 1.25rem; }
 }
+
+/* Compact, consistent storefront rhythm and typography. */
+:root { --artful-space-section: clamp(1.5rem, 3vw, 2.75rem); }
+body, body button, body input, body select, body textarea { font-family: "Arcon", Arial, sans-serif !important; }
+.container-artful { scroll-margin-top: 5rem; }
+.homepage-all-products,
+[data-testid="homepage-all-products"] { padding-top: var(--artful-space-section) !important; padding-bottom: var(--artful-space-section) !important; }
+[data-testid="featured-categories-section"],
+[data-testid^="rail-"] { padding-top: var(--artful-space-section) !important; padding-bottom: var(--artful-space-section) !important; }
+[data-testid="featured-categories-section"] .text-center.mb-10,
+[data-testid="featured-categories-section"] .text-center.mb-10.lg\:mb-12 { margin-bottom: 1.25rem !important; }
+[data-testid="homepage-all-products"] header { margin-bottom: 1.25rem !important; }
+[data-testid="shop-category-nav"] { margin-bottom: .75rem !important; padding-bottom: .65rem !important; }
+
+.artful-homepage [data-testid="gift-by-occasion-section"],
+.artful-homepage [data-testid="brand-story-vignette"],
+.artful-homepage [data-testid="why-artful-section"],
+.artful-homepage [data-testid="artful-promise-section"] { padding-top: var(--artful-space-section) !important; padding-bottom: var(--artful-space-section) !important; }
+.artful-homepage .artful-hero-media-wrap { padding: 8px; }
+.artful-homepage .artful-product-grid { row-gap: clamp(1rem, 2vw, 1.5rem) !important; }
+body { font-size: 14px; line-height: 1.5; }
+.text-xs { font-size: 12px !important; }
+.text-sm { font-size: 13px !important; }
+.text-base { font-size: 14px !important; }
+.text-lg { font-size: 17px !important; }

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, ChevronLeft, ChevronRight, ArrowUpRight } from "lucide-react";
 import useEmblaCarousel from "embla-carousel-react";
@@ -6,7 +6,6 @@ import { api, cachedGet } from "../lib/api";
 import ProductCard from "../components/ProductCard";
 import { ProductSkeleton } from "../components/Loader";
 import { getIcon } from "../lib/icons";
-import CategoryMarquee from "../components/CategoryMarquee";
 import { sanitizeHtml } from "../lib/sanitizeHtml";
 
 const REMOVED_HOME_COPY = /Handcrafted,\s*Thoughtful Packaging,\s*Made Personal,\s*Made to Last/gi;
@@ -31,7 +30,7 @@ function MobileCategoryCircles() {
   useEffect(() => { cachedGet("/categories").then(({ data }) => setCats(data.items || [])).catch(() => setCats([])); }, []);
   if (!cats.length) return null;
   return (
-    <section className="artful-mobile-categories px-3 " aria-label="Shop by category" data-testid="mobile-category-circles">
+    <section className="artful-mobile-categories px-3" aria-label="Shop by category" data-testid="mobile-category-circles">
       <div className="artful-mobile-category-track hide-scrollbar">
         {cats.map((c) => <Link key={c.slug} to={`/categories/${c.slug}`} className="artful-mobile-category" data-testid={`mobile-category-${c.slug}`}>
           <div className="artful-mobile-category-image">{c.image ? <img src={c.image} alt={c.name} loading="lazy" decoding="async" /> : <span className="flex w-full h-full items-center justify-center text-plum text-lg">{String(c.name || "?").slice(0,1)}</span>}</div>
@@ -79,6 +78,50 @@ function HeroCarousel({ section, banners = [] }) {
         </div>
       </div>
       {slides.length > 1 && <div className="flex items-center justify-center gap-2 py-2" data-testid="hero-dots">{slides.map((slide, i) => <button key={slide.id || i} onClick={() => embla?.scrollTo(i)} aria-label={`Go to banner ${i + 1}`} className={`h-1.5 rounded-full transition-all ${selected === i ? "w-7 bg-plum" : "w-2 bg-plum/30"}`} />)}</div>}
+    </section>
+  );
+}
+
+
+function AllProductsSection() {
+  const [items, setItems] = useState([]);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const sentinelRef = useRef(null);
+  const requestRef = useRef(false);
+  const loadNext = useCallback(async () => {
+    if (requestRef.current || (pages !== null && page > pages)) return;
+    requestRef.current = true; setLoading(true);
+    try {
+      const { data } = await api.get(`/products?page=${page}&page_size=24&sort=newest`);
+      setItems(current => page === 1 ? (data.items || []) : [...current, ...(data.items || [])]);
+      setPages(data.pages || 1);
+      setPage(current => current + 1);
+    } catch { setPages(0); }
+    finally { requestRef.current = false; setLoading(false); }
+  }, [page, pages]);
+  useEffect(() => { loadNext(); }, []);
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (!node || (pages !== null && page > pages)) return;
+    const observer = new IntersectionObserver(entries => { if (entries[0]?.isIntersecting) loadNext(); }, { rootMargin: "700px 0px" });
+    observer.observe(node); return () => observer.disconnect();
+  }, [loadNext, pages, page]);
+  return (
+    <section className="container-artful py-8 sm:py-10" data-testid="homepage-all-products">
+      <header className="text-center max-w-2xl mx-auto mb-6 sm:mb-8">
+        <h2 className="section-title">Explore All ARTFUL Creations</h2>
+        <p className="text-ink-secondary mt-2">Discover our complete collection of handcrafted pieces, gifts and everyday favourites.</p>
+      </header>
+      {items.length > 0 && <div className="artful-product-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 sm:gap-x-5 gap-y-6" data-testid="homepage-all-products-grid">
+        {items.map((product, index) => <ProductCard key={product.id} product={product} index={index} />)}
+      </div>}
+      {loading && <div className="text-center py-6 text-sm text-ink-muted" role="status">Loading more products…</div>}
+      {pages !== null && page > pages && items.length > 0 && <p className="text-center text-sm text-ink-muted py-6">You’ve reached the end of our collection.</p>}
+      {pages === 0 && items.length === 0 && <p className="text-center py-8 text-ink-muted">Products will appear here once they are published.</p>}
+      <div ref={sentinelRef} aria-hidden="true" className="h-2" />
+      {!loading && pages !== null && page <= pages && <div className="text-center py-3"><button type="button" className="btn-outline" onClick={loadNext}>Load more products</button></div>}
     </section>
   );
 }
@@ -281,10 +324,9 @@ export default function Home() {
   const heroSection = sections.find((s) => s.type === "hero");
 
   return (
-    <div>
-      <MobileCategoryCircles />
+    <div className="artful-homepage">
       {heroSection && <HeroCarousel section={heroSection} banners={data.banners || []} />}
-      <CategoryMarquee />
+      <MobileCategoryCircles />
       {sections.map((s) => {
         switch (s.type) {
           case "hero": return null; // rendered above, marquee follows
@@ -298,6 +340,7 @@ export default function Home() {
           default: return null;
         }
       })}
+      <AllProductsSection />
     </div>
   );
 }
