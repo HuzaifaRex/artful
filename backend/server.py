@@ -21,6 +21,19 @@ import notification_jobs
 
 app = FastAPI(title="ARTFUL API")
 
+
+@app.middleware("http")
+async def prevent_stale_api_responses(request, call_next):
+    response = await call_next(request)
+    # Storefront/admin JSON must reflect current inventory, prices and CMS content.
+    # Keep the Cloudinary redirect cacheable: image bytes belong on the CDN, not Render.
+    if request.url.path.startswith("/api/") and not request.url.path.startswith("/api/uploads/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -63,6 +76,11 @@ async def startup():
     await db.notifications.create_index("event_key", unique=True, sparse=True)
     await db.products.create_index("slug", unique=True)
     await db.products.create_index("category_slug")
+    await db.products.create_index([("status", 1), ("created_at", -1)])
+    await db.products.create_index([("status", 1), ("category_slug", 1), ("created_at", -1)])
+    await db.products.create_index([("status", 1), ("sales_count", -1), ("created_at", -1)])
+    await db.products.create_index([("status", 1), ("price", 1)])
+    await db.products.create_index([("status", 1), ("price", -1)])
     await db.products.create_index([("name", "text"), ("tags", "text")])
     await db.categories.create_index("slug", unique=True)
     await db.collections.create_index("slug", unique=True)

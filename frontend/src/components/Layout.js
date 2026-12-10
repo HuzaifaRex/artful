@@ -1,4 +1,4 @@
-import React from "react";
+import React, { lazy, Suspense } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import Header from "./Header";
 import Footer from "./Footer";
@@ -6,7 +6,7 @@ import CartDrawer from "./CartDrawer";
 import SearchOverlay from "./SearchOverlay";
 import AuthModal from "./AuthModal";
 import CampaignBar from "./CampaignBar";
-import Chatbot from "./Chatbot";
+const Chatbot = lazy(() => import("./Chatbot"));
 
 export default function Layout() {
   const location = useLocation();
@@ -21,7 +21,7 @@ export default function Layout() {
       <CartDrawer />
       <SearchOverlay />
       <AuthModal />
-      <Chatbot />
+      <Suspense fallback={null}><Chatbot /></Suspense>
     </div>
   );
 }

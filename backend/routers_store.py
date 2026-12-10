@@ -5,16 +5,17 @@ from db import db, clean
 from search_engine import SearchEngine, normalize
 from security import now_iso, optional_customer, get_current_customer
 from html_safety import sanitize_html
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 router = APIRouter()
 
 
 @router.get("/uploads/{path:path}")
-async def serve_upload(path: str):
+async def serve_upload(path: str, width: int = Query(1200, ge=100, le=2400)):
     """Redirect to Cloudinary CDN; never proxy image bytes through the Render service."""
     import storage
     try:
-        url = storage.get_public_url(path)
+        url = storage.get_public_url(path, width=width)
     except Exception:
         raise HTTPException(404, "Image not found.")
     return RedirectResponse(url=url, status_code=302, headers={"Cache-Control": "public, max-age=86400, s-maxage=604800"})
@@ -34,7 +35,49 @@ async def active_campaign():
     return {"campaign": None}
 
 
-def public_product(p):
+def optimize_cloudinary_url(value, width=1200):
+    """Return a responsive Cloudinary delivery URL without routing image bytes via Render."""
+    if not isinstance(value, str):
+        return value
+    try:
+        parts = urlsplit(value)
+        # Older records may still point to the legacy Render redirect route.
+        if "/api/uploads/" in parts.path:
+            query = dict(parse_qsl(parts.query, keep_blank_values=True))
+            query["width"] = str(max(100, min(2400, int(width))))
+            return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+        if "res.cloudinary.com/" not in value or "/image/upload/" not in parts.path:
+            return value
+        marker = "/image/upload/"
+        before, after = parts.path.split(marker, 1)
+        segments = after.split("/", 1)
+        if len(segments) == 2 and ("," in segments[0] or segments[0].startswith(("f_", "q_", "w_", "c_", "dpr_"))):
+            after = segments[1]
+        transform = f"f_auto,q_auto:eco,w_{int(width)},c_limit"
+        path = before + marker + transform + "/" + after
+        return urlunsplit((parts.scheme, parts.netloc, path, parts.query, parts.fragment))
+    except Exception:
+        return value
+
+
+def optimize_product_media(product, width=1200):
+    if not isinstance(product, dict):
+        return product
+    if isinstance(product.get("images"), list):
+        product["images"] = [optimize_cloudinary_url(url, width) for url in product["images"]]
+    if product.get("image"):
+        product["image"] = optimize_cloudinary_url(product["image"], width)
+    for variant in product.get("variants", []) or []:
+        if not isinstance(variant, dict):
+            continue
+        if variant.get("image"):
+            variant["image"] = optimize_cloudinary_url(variant["image"], width)
+        if isinstance(variant.get("images"), list):
+            variant["images"] = [optimize_cloudinary_url(url, width) for url in variant["images"]]
+    return product
+
+
+def public_product(p, image_width=1400):
     if not p:
         return None
     p = clean(p)
@@ -42,7 +85,40 @@ def public_product(p):
     for variant in p.get("variants", []) or []:
         if isinstance(variant, dict):
             variant.pop("cost_price", None)
-    return p
+    return optimize_product_media(p, image_width)
+
+
+PRODUCT_CARD_PROJECTION = {
+    "_id": 0, "id": 1, "slug": 1, "name": 1, "images": 1,
+    "variants_enabled": 1, "variants.id": 1, "variants.price": 1,
+    "variants.compare_at_price": 1, "variants.available": 1,
+    "variants.stock": 1, "variants.reserved": 1,
+    "price": 1, "mrp": 1, "compare_at_price": 1, "stock": 1, "reserved": 1,
+    "status": 1, "product_type": 1, "customization.enabled": 1,
+    "short_description": 1, "tags": 1, "badges": 1, "pack_quantity": 1,
+    "quantity_unit": 1, "bulk_order": 1, "material_care": 1, "cod_available": 1,
+    "shipping_charge": 1, "gift_wrap_enabled": 1, "gift_wrap_price": 1, "sku": 1,
+}
+PRODUCT_CARD_FIELDS = {
+    "id", "slug", "name", "images", "variants_enabled", "variants", "price", "mrp",
+    "compare_at_price", "stock", "reserved", "status", "product_type", "customization",
+    "short_description", "tags", "badges", "pack_quantity", "quantity_unit", "bulk_order",
+    "material_care", "cod_available", "shipping_charge", "gift_wrap_enabled",
+    "gift_wrap_price", "sku",
+}
+
+
+def public_product_card(p):
+    if not p:
+        return None
+    p = clean(p)
+    p = {key: value for key, value in p.items() if key in PRODUCT_CARD_FIELDS}
+    for variant in p.get("variants", []) or []:
+        if isinstance(variant, dict):
+            variant.pop("cost_price", None)
+    # Two card images are enough for the hover preview; full galleries load on PDP.
+    p["images"] = (p.get("images") or [])[:2]
+    return optimize_product_media(p, 520)
 
 
 async def _search_engine():
@@ -134,9 +210,9 @@ async def list_products(
         "featured": [("sales_count", -1), ("created_at", -1)],
     }
     total = await db.products.count_documents(query)
-    cursor = db.products.find(query, {"_id": 0}).sort(sort_map.get(sort, sort_map["featured"]))
+    cursor = db.products.find(query, PRODUCT_CARD_PROJECTION).sort(sort_map.get(sort, sort_map["featured"]))
     cursor = cursor.skip((page - 1) * page_size).limit(page_size)
-    items = [public_product(p) async for p in cursor]
+    items = [public_product_card(p) async for p in cursor]
     if in_stock:
         items = [p for p in items if (p.get("stock", 0) - p.get("reserved", 0)) > 0]
     return {"items": items, "total": total, "page": page, "page_size": page_size,
@@ -158,15 +234,15 @@ async def related(slug: str):
     if not p:
         raise HTTPException(404, "Product not found.")
     cur = db.products.find({"category_slug": p["category_slug"], "slug": {"$ne": slug},
-                            "status": "Active"}, {"_id": 0}).limit(4)
-    items = [public_product(x) async for x in cur]
+                            "status": "Active"}, PRODUCT_CARD_PROJECTION).limit(4)
+    items = [public_product_card(x) async for x in cur]
     if len(items) < 4:
         cur2 = db.products.find({"tags": {"$in": p.get("tags", [])}, "slug": {"$ne": slug},
-                                 "status": "Active"}, {"_id": 0}).limit(4)
+                                 "status": "Active"}, PRODUCT_CARD_PROJECTION).limit(4)
         seen = {i["id"] for i in items}
         async for x in cur2:
             if x["id"] not in seen and len(items) < 4:
-                items.append(public_product(x))
+                items.append(public_product_card(x))
     return {"items": items}
 
 
@@ -179,7 +255,7 @@ async def public_product_filters():
 
 @router.get("/categories")
 async def categories():
-    cur = db.categories.find({"status": "Active"}, {"_id": 0}).sort("order", 1)
+    cur = db.categories.find({"status": "Active"}, {"_id": 0, "slug": 1, "name": 1, "image": 1, "icon": 1, "order": 1}).sort("order", 1)
     counts = {}
     async for row in db.products.aggregate([
         {"$match": {"status": "Active"}},
@@ -190,6 +266,8 @@ async def categories():
     out = []
     async for c in cur:
         c["product_count"] = counts.get(c["slug"], 0)
+        if c.get("image"):
+            c["image"] = optimize_cloudinary_url(c["image"], 360)
         out.append(c)
     return {"items": out}
 
@@ -199,13 +277,21 @@ async def category(slug: str):
     c = await db.categories.find_one({"slug": slug}, {"_id": 0})
     if not c:
         raise HTTPException(404, "Category not found.")
+    for key in ("image", "banner", "banner_image"):
+        if c.get(key):
+            c[key] = optimize_cloudinary_url(c[key], 1200)
     return c
 
 
 @router.get("/collections")
 async def collections():
-    cur = db.collections.find({"status": "Active"}, {"_id": 0}).sort("order", 1)
-    return {"items": [c async for c in cur]}
+    projection = {"_id": 0, "id": 1, "name": 1, "slug": 1, "description": 1, "image": 1, "order": 1}
+    cur = db.collections.find({"status": "Active"}, projection).sort("order", 1)
+    items = [c async for c in cur]
+    for item in items:
+        if item.get("image"):
+            item["image"] = optimize_cloudinary_url(item["image"], 720)
+    return {"items": items}
 
 
 @router.get("/collections/{slug}")
@@ -213,6 +299,9 @@ async def collection(slug: str):
     c = await db.collections.find_one({"slug": slug}, {"_id": 0})
     if not c:
         raise HTTPException(404, "Collection not found.")
+    for key in ("image", "banner", "banner_image"):
+        if c.get(key):
+            c[key] = optimize_cloudinary_url(c[key], 1600 if key != "image" else 900)
     return c
 
 
@@ -221,7 +310,19 @@ async def collection(slug: str):
 async def search(q: str = Query(""), page: int = 1, page_size: int = 24):
     eng = await _search_engine()
     parsed = eng.process(q)
-    prods = [public_product(p) async for p in db.products.find({"status": "Active"}, {"_id": 0})]
+    search_projection = {
+        "_id": 0, "id": 1, "slug": 1, "name": 1, "images": 1, "variants_enabled": 1,
+        "variants.id": 1, "variants.price": 1, "variants.compare_at_price": 1,
+        "variants.available": 1, "variants.stock": 1, "variants.reserved": 1,
+        "price": 1, "mrp": 1, "compare_at_price": 1, "stock": 1,
+        "reserved": 1, "status": 1, "product_type": 1, "customization.enabled": 1,
+        "short_description": 1, "description": 1, "tags": 1, "badges": 1,
+        "pack_quantity": 1, "quantity_unit": 1, "bulk_order": 1, "material_care": 1,
+        "cod_available": 1, "shipping_charge": 1, "gift_wrap_enabled": 1,
+        "gift_wrap_price": 1, "sku": 1, "category_slug": 1, "collections": 1,
+        "material": 1, "color": 1, "occasion": 1, "recipient": 1,
+    }
+    prods = [p async for p in db.products.find({"status": "Active"}, search_projection)]
     scored = []
     for p in prods:
         s = eng.score(p, parsed["tokens"], parsed["recipient"], parsed["occasion"])
@@ -232,23 +333,23 @@ async def search(q: str = Query(""), page: int = 1, page_size: int = 24):
         if s > 0:
             scored.append((s, p))
     scored.sort(key=lambda x: (-x[0], x[1]["price"]))
-    results = [p for _, p in scored]
+    results = [public_product_card(p) for _, p in scored[(page - 1) * page_size: page * page_size]]
 
     await db.search_analytics.insert_one({
         "query": q, "normalized": parsed["corrected_query"] or q,
-        "results_count": len(results), "corrected": bool(parsed["corrected_query"]),
+        "results_count": len(scored), "corrected": bool(parsed["corrected_query"]),
         "at": now_iso()})
 
     suggestions = []
-    if not results:
-        suggestions = [public_product(p) async for p in db.products.find(
-            {"status": "Active", "badges": "Bestseller"}, {"_id": 0}).limit(6)]
+    if not scored:
+        suggestions = [public_product_card(p) async for p in db.products.find(
+            {"status": "Active", "badges": "Bestseller"}, PRODUCT_CARD_PROJECTION).limit(6)]
     return {
         "query": q, "original_query": parsed["original_query"],
         "corrected_query": parsed["corrected_query"],
         "detected": {"recipient": parsed["recipient"], "occasion": parsed["occasion"],
                      "min_price": parsed["min_price"], "max_price": parsed["max_price"]},
-        "total": len(results), "results": results[(page - 1) * page_size: page * page_size],
+        "total": len(scored), "results": results,
         "fallback_suggestions": suggestions,
     }
 
@@ -258,8 +359,8 @@ async def autocomplete(q: str = Query("")):
     if not q or len(q) < 1:
         return {"products": [], "categories": [], "collections": [], "suggestions": []}
     rx = {"$regex": q, "$options": "i"}
-    prods = [public_product(p) async for p in db.products.find(
-        {"status": "Active", "$or": [{"name": rx}, {"tags": rx}]}, {"_id": 0}).limit(5)]
+    prods = [public_product_card(p) async for p in db.products.find(
+        {"status": "Active", "$or": [{"name": rx}, {"tags": rx}]}, PRODUCT_CARD_PROJECTION).limit(5)]
     cats = [c async for c in db.categories.find({"name": rx, "status": "Active"}, {"_id": 0}).limit(4)]
     for c in cats:
         c["product_count"] = await db.products.count_documents({"category_slug": c["slug"], "status": "Active"})
@@ -272,7 +373,7 @@ async def autocomplete(q: str = Query("")):
             seen.add(p["name"].lower())
     return {
         "products": [{"id": p["id"], "name": p["name"], "slug": p["slug"], "price": p["price"],
-                      "image": (p.get("images") or [None])[0]} for p in prods],
+                      "image": optimize_cloudinary_url((p.get("images") or [None])[0], 240)} for p in prods],
         "categories": [{"name": c["name"], "slug": c["slug"], "product_count": c["product_count"]} for c in cats],
         "collections": [{"name": c["name"], "slug": c["slug"]} for c in cols],
         "suggestions": suggestions,
@@ -294,6 +395,24 @@ async def homepage():
                         if isinstance(item.get(description_key), str):
                             item[description_key] = sanitize_html(item[description_key])
     banners = [b async for b in db.banners.find({"status": "Active"}, {"_id": 0})]
+    for banner in banners:
+        for key in ("image", "media_url", "mobile_image"):
+            if banner.get(key):
+                banner[key] = optimize_cloudinary_url(banner[key], 1800)
+    for section in sections:
+        for key in ("image", "image_url", "background_image"):
+            if section.get(key):
+                section[key] = optimize_cloudinary_url(section[key], 1200)
+        for slide in section.get("slides", []) or []:
+            if isinstance(slide, dict):
+                for key in ("image", "media_url", "mobile_image"):
+                    if slide.get(key):
+                        slide[key] = optimize_cloudinary_url(slide[key], 1800)
+        for item in section.get("items", []) or []:
+            if isinstance(item, dict):
+                for key in ("image", "image_url", "media_url"):
+                    if item.get(key):
+                        item[key] = optimize_cloudinary_url(item[key], 720)
     return {"announcement": {"enabled": settings.get("announcement_enabled", False),
                              "text": settings.get("announcement_text", "")},
             "sections": sections, "banners": banners,
@@ -470,6 +589,8 @@ async def product_reviews(slug: str):
         r = clean(r)
         if r.get("image_url") and r.get("image_status") != "Approved":
             r["image_url"] = None
+        elif r.get("image_url"):
+            r["image_url"] = optimize_cloudinary_url(r["image_url"], 720)
         items.append(r)
     return {"items": items}
 

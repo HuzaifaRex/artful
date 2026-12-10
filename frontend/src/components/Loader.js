@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 
-const LOGO_LIGHT = "/logo-plum.webp";  // plum wordmark for cream bg
-const LOGO_DARK = "/logo-cream.webp";  // cream wordmark for dark bg
+const LOGO_LIGHT = "/logo-plum.20261210.webp";  // plum wordmark for cream bg
+const LOGO_DARK = "/logo-cream.20261210.webp";  // cream wordmark for dark bg
 
 // Full-screen branded loader: centered logo + percentage counter at the bottom.
 export function BrandLoader({ onDone, minDuration = 900 }) {

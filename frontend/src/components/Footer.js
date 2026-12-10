@@ -74,7 +74,7 @@ export default function Footer() {
       <div className="container-artful py-10 lg:py-12">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 mb-9">
           <div className="lg:col-span-4">
-            <img src="/logo-cream.webp" alt="ARTFUL" className="h-7 w-auto mb-5" data-testid="footer-logo" />
+            <img src="/logo-cream.20261210.webp" alt="ARTFUL" className="h-7 w-auto mb-5" data-testid="footer-logo" />
             <div className="text-cream/70 text-sm leading-relaxed max-w-xs artful-footer-description" dangerouslySetInnerHTML={{ __html: footerDescription }} />
             <form onSubmit={subscribe} className="mt-5 flex" data-testid="newsletter-form">
               <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Your email" className="flex-1 bg-transparent border border-cream/30 px-4 py-3 text-sm placeholder:text-cream/40 focus:outline-none focus:border-gold" data-testid="newsletter-input" />

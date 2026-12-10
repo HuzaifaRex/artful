@@ -94,15 +94,16 @@ def put_object(path: str, data: bytes, content_type: str) -> dict:
     return upload_media(path, data, content_type, resource_type="image")
 
 
-def get_public_url(path: str, resource_type: str = "image") -> str:
-    """Return a Cloudinary delivery URL so image bytes never pass through Render."""
+def get_public_url(path: str, resource_type: str = "image", width: int = 1200) -> str:
+    """Return a compressed, width-limited Cloudinary URL; image bytes never pass through Render."""
     _require_config()
     public_id = _public_id(path)
     if resource_type == "video":
         return cloudinary.utils.cloudinary_url(public_id, resource_type="video", secure=True, sign_url=False)[0]
+    safe_width = max(100, min(2400, int(width)))
     return CloudinaryImage(public_id).build_url(
         secure=True,
-        transformation=[{"quality": "auto:good", "fetch_format": "auto", "flags": "progressive"}],
+        transformation=[{"quality": "auto:eco", "fetch_format": "auto", "width": safe_width, "crop": "limit", "flags": "progressive"}],
     )
 
 

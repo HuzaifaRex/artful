@@ -51,7 +51,7 @@ export default function AuthModal() {
         <button onClick={close} className="absolute top-5 right-5 text-plum" data-testid="auth-close"><X size={22} /></button>
         <div className="text-center mb-4">
           <div className="mb-4">
-            <img src="/logo-plum.webp" alt="ARTFUL" className=' h-10 mx-auto block' />
+            <img src="/logo-plum.20261210.webp" alt="ARTFUL" className=' h-10 mx-auto block' />
           </div>
           <p className="text-sm text-ink-secondary">Enter your correct WhatsApp number. We’ll send your OTP on WhatsApp.</p>
         </div>

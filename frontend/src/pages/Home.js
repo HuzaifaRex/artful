@@ -69,7 +69,7 @@ function HeroCarousel({ section, banners = [] }) {
             {slides.map((slide, idx) => {
               const media = slide.mediaType === "video"
                 ? <video src={slide.media} muted autoPlay={selected === idx} loop playsInline preload={selected === idx ? "metadata" : "none"} className="artful-hero-media" data-testid={`hero-video-${idx}`} />
-                : <img src={slide.media} alt="ARTFUL home banner" loading={idx === 0 ? "eager" : "lazy"} className="artful-hero-media" data-testid={`hero-image-${idx}`} />;
+                : <img src={slide.media} alt="ARTFUL home banner" loading={idx === 0 ? "eager" : "lazy"} fetchPriority={idx === 0 ? "high" : "auto"} decoding="async" className="artful-hero-media" data-testid={`hero-image-${idx}`} />;
               return <div key={slide.id || idx} className="min-w-0 flex-0-0-70 mx-auto px-1 md:px-3">
                 {slide.destination ? <a href={slide.destination} className="block" aria-label="Open banner destination">{media}</a> : media}
               </div>;
@@ -88,8 +88,10 @@ function AllProductsSection() {
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(null);
   const [loading, setLoading] = useState(false);
+  const sectionRef = useRef(null);
   const sentinelRef = useRef(null);
   const requestRef = useRef(false);
+  const startedRef = useRef(false);
   const loadNext = useCallback(async () => {
     if (requestRef.current || (pages !== null && page > pages)) return;
     requestRef.current = true; setLoading(true);
@@ -101,7 +103,22 @@ function AllProductsSection() {
     } catch { setPages(0); }
     finally { requestRef.current = false; setLoading(false); }
   }, [page, pages]);
-  useEffect(() => { loadNext(); }, []);
+  // Defer the first products request until this section is close to the viewport.
+  useEffect(() => {
+    const node = sectionRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries[0]?.isIntersecting) {
+        observer.disconnect();
+        if (!startedRef.current) {
+          startedRef.current = true;
+          loadNext();
+        }
+      }
+    }, { rootMargin: "900px 0px" });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [loadNext]);
   useEffect(() => {
     const node = sentinelRef.current;
     if (!node || (pages !== null && page > pages)) return;
@@ -109,7 +126,7 @@ function AllProductsSection() {
     observer.observe(node); return () => observer.disconnect();
   }, [loadNext, pages, page]);
   return (
-    <section className="container-artful py-8 sm:py-10" data-testid="homepage-all-products">
+    <section ref={sectionRef} className="container-artful py-8 sm:py-10" data-testid="homepage-all-products">
       <header className="text-left w-full mb-6 sm:mb-8">
         <h2 className="section-title">Explore All ARTFUL Creations</h2>
         <p className="text-ink-secondary mt-2">Discover our complete collection of handcrafted pieces, gifts and everyday favourites.</p>
@@ -129,11 +146,23 @@ function AllProductsSection() {
 /* ---------------- OTHER SECTIONS ---------------- */
 function ProductRail({ heading, subheading, collectionSlug }) {
   const [items, setItems] = useState(null);
+  const sectionRef = useRef(null);
   useEffect(() => {
-    api.get(`/products?collection=${collectionSlug}&page_size=8`).then(({ data }) => setItems(data.items)).catch(() => setItems([]));
+    const node = sectionRef.current;
+    if (!node) return;
+    let active = true;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries[0]?.isIntersecting) return;
+      observer.disconnect();
+      api.get(`/products?collection=${collectionSlug}&page_size=8`).then(({ data }) => {
+        if (active) setItems(data.items || []);
+      }).catch(() => { if (active) setItems([]); });
+    }, { rootMargin: "700px 0px" });
+    observer.observe(node);
+    return () => { active = false; observer.disconnect(); };
   }, [collectionSlug]);
   return (
-    <section className="container-artful py-16 lg:py-20" data-testid={`rail-${collectionSlug}`}>
+    <section ref={sectionRef} className="container-artful py-16 lg:py-20" data-testid={`rail-${collectionSlug}`}>
       <div className="flex items-end justify-between mb-10">
         <div>
           <h2 className="section-title">{heading}</h2>
@@ -158,7 +187,7 @@ function CategoriesSection({ s }) {
       <style>{`
         @font-face {
           font-family: 'Arcon';
-          src: url('/src/fonts/Arcon-Regular.otf') format('opentype');
+          src: url('/fonts/Arcon-Regular.20261210.otf') format('opentype');
           font-style: normal;
           font-weight: 400;
           font-display: swap;

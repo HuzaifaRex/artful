@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { lazy, Suspense, useEffect } from "react";
 import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
 import { Toaster } from "sonner";
 import { StoreProvider, useStore } from "./context/StoreContext";
@@ -6,67 +6,30 @@ import { ThemeProvider } from "./context/ThemeContext";
 import { api } from "./lib/api";
 import Layout from "./components/Layout";
 import ScrollToTop from "./components/ScrollToTop";
-import { BrandLoader } from "./components/Loader";
 import CookieConsent from "./components/CookieConsent";
 
-import Home from "./pages/Home";
-import Shop from "./pages/Shop";
-import ProductDetail from "./pages/ProductDetail";
-import CategoryPage from "./pages/CategoryPage";
-import CollectionsList from "./pages/CollectionsList";
-import CollectionPage from "./pages/CollectionPage";
-import SearchPage from "./pages/SearchPage";
-import CartPage from "./pages/CartPage";
-import Checkout from "./pages/Checkout";
-import OrderSuccess from "./pages/OrderSuccess";
-import OrderProcessing from "./pages/OrderProcessing";
-import TrackOrder from "./pages/TrackOrder";
-import Account from "./pages/Account";
-import CorporateGifting from "./pages/CorporateGifting";
-import FAQPage from "./pages/FAQPage";
-import StaticPage from "./pages/StaticPage";
-import AboutPage from "./pages/AboutPage";
-import OurStoryPage from "./pages/OurStoryPage";
-import ContactPage from "./pages/ContactPage";
-import NotFound from "./pages/NotFound";
-
-import AdminLogin from "./admin/AdminLogin";
-import AdminApp from "./admin/AdminApp";
-
-// Show one branded loader only when the storefront is first opened.
-// Route changes never show another loader. Admin routes never show it.
-function RouteLoader() {
-  const location = useLocation();
-  const noLoader = typeof window !== "undefined" && window.location.search.includes("noloader");
-  const isAdmin = location.pathname.startsWith("/admin");
-  const [show, setShow] = useState(
-    typeof window !== "undefined" && !isAdmin && !noLoader
-  );
-
-  useEffect(() => {
-    if (isAdmin || noLoader || !show) return;
-
-    const hide = () => setShow(false);
-    const t = setTimeout(hide, 900);
-    const opts = { once: true, passive: true };
-
-    window.addEventListener("pointerdown", hide, opts);
-    window.addEventListener("keydown", hide, opts);
-    window.addEventListener("wheel", hide, opts);
-    window.addEventListener("touchstart", hide, opts);
-
-    return () => {
-      clearTimeout(t);
-      window.removeEventListener("pointerdown", hide);
-      window.removeEventListener("keydown", hide);
-      window.removeEventListener("wheel", hide);
-      window.removeEventListener("touchstart", hide);
-    };
-  }, []);
-
-  if (isAdmin || !show) return null;
-  return <BrandLoader minDuration={900} onDone={() => setShow(false)} />;
-}
+const Home = lazy(() => import("./pages/Home"));
+const Shop = lazy(() => import("./pages/Shop"));
+const ProductDetail = lazy(() => import("./pages/ProductDetail"));
+const CategoryPage = lazy(() => import("./pages/CategoryPage"));
+const CollectionsList = lazy(() => import("./pages/CollectionsList"));
+const CollectionPage = lazy(() => import("./pages/CollectionPage"));
+const SearchPage = lazy(() => import("./pages/SearchPage"));
+const CartPage = lazy(() => import("./pages/CartPage"));
+const Checkout = lazy(() => import("./pages/Checkout"));
+const OrderSuccess = lazy(() => import("./pages/OrderSuccess"));
+const OrderProcessing = lazy(() => import("./pages/OrderProcessing"));
+const TrackOrder = lazy(() => import("./pages/TrackOrder"));
+const Account = lazy(() => import("./pages/Account"));
+const CorporateGifting = lazy(() => import("./pages/CorporateGifting"));
+const FAQPage = lazy(() => import("./pages/FAQPage"));
+const StaticPage = lazy(() => import("./pages/StaticPage"));
+const AboutPage = lazy(() => import("./pages/AboutPage"));
+const OurStoryPage = lazy(() => import("./pages/OurStoryPage"));
+const ContactPage = lazy(() => import("./pages/ContactPage"));
+const NotFound = lazy(() => import("./pages/NotFound"));
+const AdminLogin = lazy(() => import("./admin/AdminLogin"));
+const AdminApp = lazy(() => import("./admin/AdminApp"));
 
 // Tracks storefront visits (+ identity when signed in) so the admin Visitors page has data.
 function VisitorTracker() {
@@ -92,9 +55,8 @@ export default function App() {
         <BrowserRouter>
           <ScrollToTop />
           <VisitorTracker />
-          <RouteLoader />
           <Toaster position="top-center" richColors closeButton />
-          <Routes>
+          <Suspense fallback={<div className="min-h-[35vh]" aria-busy="true" />}><Routes>
             <Route path="/admin/login" element={<AdminLogin />} />
             <Route path="/admin/*" element={<AdminApp />} />
 
@@ -135,7 +97,7 @@ export default function App() {
               <Route path="/terms-and-conditions" element={<StaticPage slug="terms" />} />
               <Route path="*" element={<NotFound />} />
             </Route>
-          </Routes>
+          </Routes></Suspense>
           <CookieConsent />
         </BrowserRouter>
       </StoreProvider>

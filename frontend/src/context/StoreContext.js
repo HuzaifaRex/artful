@@ -38,7 +38,7 @@ export function StoreProvider({ children }) {
 
   useEffect(() => {
     refreshCustomer();
-    cachedGet("/settings", {}, 60000).then(({ data }) => setSettings(data)).catch(() => {});
+    cachedGet("/settings", {}, 0).then(({ data }) => setSettings(data)).catch(() => {});
   }, [refreshCustomer]);
 
   const loginSuccess = useCallback((token, cust) => {

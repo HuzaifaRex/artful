@@ -14,13 +14,13 @@ export function clearGetCache(prefix = "") {
   if (!prefix) { getCache.clear(); return; }
   for (const key of getCache.keys()) if (key.startsWith(prefix)) getCache.delete(key);
 }
-export function cachedGet(url, config = {}, ttlMs = 30000) {
+export function cachedGet(url, config = {}, ttlMs = 0) {
   const key = `${url}?${JSON.stringify(config.params || {})}`;
   const cached = getCache.get(key);
   if (cached && cached.expires > Date.now()) return Promise.resolve(cached.response);
   if (getInflight.has(key)) return getInflight.get(key);
   const request = api.get(url, config).then(response => {
-    getCache.set(key, { response, expires: Date.now() + ttlMs });
+    if (ttlMs > 0) getCache.set(key, { response, expires: Date.now() + ttlMs });
     return response;
   }).finally(() => getInflight.delete(key));
   getInflight.set(key, request);

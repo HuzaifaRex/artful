@@ -15,12 +15,8 @@ const NAV = [
 ];
 
 function Logo({ className = "" }) {
-  return (
-    <>
-      <img src="/logo-plum.webp" alt="ARTFUL" className={`dark:hidden ${className}`} />
-      <img src="/logo-cream.webp" alt="ARTFUL" className={`hidden dark:block ${className}`} />
-    </>
-  );
+  const { isDark } = useTheme();
+  return <img src={isDark ? "/logo-cream.20261210.webp" : "/logo-plum.20261210.webp"} alt="ARTFUL" className={className} decoding="async" fetchPriority="high" />;
 }
 
 function ThemeToggle() {
