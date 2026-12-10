@@ -1,0 +1,2 @@
+"use strict";(globalThis.webpackChunkartful_frontend||=[]).push([[380],{9380(t,e,l){l.r(e),l.d(e,{default:()=>o});var u=l(5043),n=l(3216),a=l(9364),i=l(8390),r=l(579);function o(){const{slug:t}=(0,n.g)(),[e,l]=(0,u.useState)(null);return(0,u.useEffect)(()=>{a.FH.get(`/categories/${t}`).then(t=>{let{data:e}=t;return l(e)}).catch(()=>l(null))},[t]),(0,r.jsx)(i.A,{fixed:{category:t},title:(null===e||void 0===e?void 0:e.name)||"Category",subtitle:null===e||void 0===e?void 0:e.description},t)}}}]);
+//# sourceMappingURL=380.9b899744.chunk.js.map

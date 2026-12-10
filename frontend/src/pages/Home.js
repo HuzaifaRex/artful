@@ -185,13 +185,6 @@ function CategoriesSection({ s }) {
   return (
     <section className="container-artful py-16 lg:py-20 hidden" data-testid="featured-categories-section">
       <style>{`
-        @font-face {
-          font-family: 'Arcon';
-          src: url('/fonts/Arcon-Regular.20261210.otf') format('opentype');
-          font-style: normal;
-          font-weight: 400;
-          font-display: swap;
-        }
         .artful-category-name { font-family: 'Arcon', serif; }
       `}</style>
 
