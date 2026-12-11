@@ -1,2 +1,0 @@
-"use strict";(globalThis.webpackChunkartful_frontend||=[]).push([[103],{7103(t,u,e){e.r(u),e.d(u,{default:()=>r});e(5043);var a=e(8390),l=e(579);function r(){return(0,l.jsx)(a.A,{title:"Shop All",subtitle:"Handcrafted objects and thoughtful gifts, curated by ARTFUL."})}}}]);
-//# sourceMappingURL=103.e4d0bb63.chunk.js.map
